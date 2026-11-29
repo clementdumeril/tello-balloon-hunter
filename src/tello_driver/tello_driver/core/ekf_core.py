@@ -41,10 +41,10 @@ class DroneEKF:
         # per body axis gains (forward x and left y differ: 0.66 / 0.83, identification Nov 13); K_xy if not given
         self.K_x = K_xy if K_x is None else K_x
         self.K_y = K_xy if K_y is None else K_y
-        self.L_u, self.L_v = L_u, L_v
-        self.qa, self.qw, self.qd = accel_noise, yaw_rate_noise, drift_noise
-        self.s = np.zeros(NX)
-        self.P = np.diag([1e3] * 3 + [1.0] * 3 + [10.0, 10.0] + [0.1 ** 2] * 2)
+        self.L_u, self.L_v = L_u, L_v #L_u = models the command delay, L_v = models the video + detection delay (total delay = 0.5 s) - NG
+        self.qa, self.qw, self.qd = accel_noise, yaw_rate_noise, drift_noise #noise values are being set, but from a flight on 11/11. need to rerun for validity - NG
+        self.s = np.zeros(NX) #state vector: x, y, z, vx, vy, vz, yaw, b, dx, dy - NG
+        self.P = np.diag([1e3] * 3 + [1.0] * 3 + [10.0, 10.0] + [0.1 ** 2] * 2) #covariance matrix: uncertainty of state - NG
         self.t = None
         self.initialised = False
         self.inputs = deque()                     # (t, u) commands, to apply them L_u later
@@ -52,12 +52,13 @@ class DroneEKF:
         self.meas = deque()                       # (t, kind, args) height / IMU updates, replayed after a rewind
         self.history_s = history_s
         self.rejected = 0
-        self.d_max = 0.10      # m/s, largest drift believed
+        self.d_max = 0.10      # m/s, largest drift believed (position estimate can worsen if drift is larger than the cap) - NG
         self.t_pose = -1e18    # time of the last accepted marker pose
 
     # ------------------------------------------------------------------ model
     def command_at(self, t):
         """Command in effect at time t - L_u (zero-order hold)."""
+        #ZOH: expects discretised commands - NG
         tq = t - self.L_u
         u = np.zeros(4)
         for tu, uu in self.inputs:
@@ -68,19 +69,25 @@ class DroneEKF:
         return u
 
     def add_command(self, t, u):
+        #stores command w a timestamp - NG
         self.inputs.append((t, np.asarray(u, float)))
         while len(self.inputs) > 2 and self.inputs[1][0] < t - self.L_u - self.history_s - 1.0:
             self.inputs.popleft()
 
     def _step(self, s, P, u, dt):
-        x, y, z, vx, vy, vz, yaw, b, dx, dy = s
+        #unpacks state vector + calcs cos/sin- NG 
+        x, y, z, vx, vy, vz, yaw, b, dx, dy = s 
         c, sn = math.cos(yaw), math.sin(yaw)
         bx, by = self.K_x * u[0], self.K_y * u[1]   # body velocity the command leads to
+        #commands in horizontal plane - NG
         cx = c * bx - sn * by
         cy = sn * bx + c * by
+        #commands in vertical plane - NG
         cz = self.K_z * u[2]
+        #change in vel to gradually meet the commanded velocity (first-order lag). - NG
         a_xy, a_z = dt / self.tau_xy, dt / self.tau_z
         s2 = s.copy()
+        #updates to new state using current velocity,velocity steps (a_xy, a_z),commands,drift
         s2[IX] += vx * dt
         s2[IY] += vy * dt
         s2[IZ] += vz * dt
@@ -88,6 +95,7 @@ class DroneEKF:
         s2[IVY] += a_xy * (cy + dy - vy)
         s2[IVZ] += a_z * (cz - vz)
         s2[IYAW] = wrap(yaw + self.K_w * u[3] * dt)
+        #F is the state-transition jacobian. used to calculate the next uncertainty (covariance, P) - NG
         F = np.eye(NX)
         F[IX, IVX] = F[IY, IVY] = F[IZ, IVZ] = dt
         F[IVX, IVX] = F[IVY, IVY] = 1 - a_xy
@@ -95,6 +103,7 @@ class DroneEKF:
         F[IVZ, IVZ] = 1 - a_z
         F[IVX, IYAW] = a_xy * (-sn * bx - c * by)
         F[IVY, IYAW] = a_xy * (c * bx - sn * by)
+        #Q is additional noisse that accounts for model uncertainty + accumulates over each new state. - NG
         Q = np.zeros((NX, NX))
         Q[IVX, IVX] = Q[IVY, IVY] = (self.qa * dt) ** 2 + 1e-6
         Q[IVZ, IVZ] = (0.5 * self.qa * dt) ** 2 + 1e-6
@@ -105,6 +114,7 @@ class DroneEKF:
         return s2, F @ P @ F.T + Q
 
     def predict(self, t):
+        #predicts where drone may be and how uncertain it is of prediction - NG
         """Propagate to time t (small internal steps)."""
         if self.t is None:
             self.t = t
@@ -133,30 +143,36 @@ class DroneEKF:
 
     # ------------------------------------------------------------------ updates
     def _update(self, s, P, z, h, H, R, angle_rows=()):
+        #updates estimate of real drone using sensor data - NG
         y = z - h
         for i in angle_rows:
             y[i] = wrap(y[i])
         S = H @ P @ H.T + R
-        K = P @ H.T @ np.linalg.inv(S)
+        K = P @ H.T @ np.linalg.inv(S) #kalman gain, decides how strongly ekf should trust sensor data compared to its current estimate based on uncertainties. - NG
         s = s + K @ y
         s[IYAW] = wrap(s[IYAW])
         P = (np.eye(NX) - K @ H) @ P
+        #returns s, P, consistency score - NG
         return s, 0.5 * (P + P.T), float(y @ np.linalg.solve(S, y))
 
     def takeoff(self):
         """The SDK takeoff lifts the drone to ~0.8 m without any rc command: the height is unknown again (with the
         5 cm of the pad prior, every distance-sensor reading was then gated out as furniture: sim, the estimate
         stayed at 0.8 m while the drone climbed to 1.8 m)."""
+         #drone takes off to about 0.8 m without considertation of input/state. !!explains why drone pauses after an initial rise - NG
+         #note: this function doesn't do that, this just records the event + calls _takeoff() - NG
         self.meas.append((self.t if self.t is not None else -1e18, "t", ()))
         self._takeoff()
 
     def _takeoff(self):
+        # we are now moving, dynamics/estimates (of the vertical height) can be off because first vertical lift isnt modeled from rc commands - NG
         self.P[IZ, IZ] = max(self.P[IZ, IZ], 1.0)
-        self.P[IVZ, IVZ] = max(self.P[IVZ, IVZ], 1.0)
+        self.P[IVZ, IVZ] = max(self.P[IVZ, IVZ], 1.0) 
 
     def init_at(self, t, x, y, z, yaw, sigma_p=0.25, sigma_yaw=math.radians(15)):
         """Start from a known spot (the takeoff pad) before any marker is seen. A wrong spot (drone not on the
         pad) is corrected by the markers: their poses are gated, then the filter restarts from them."""
+        #initializes with starting position (marker on ground) - NG
         self.s[:] = 0.0
         self.s[[IX, IY, IZ, IYAW]] = x, y, z, yaw
         self.P = np.diag([sigma_p ** 2] * 2 + [0.05 ** 2] + [0.1 ** 2] * 3 + [sigma_yaw ** 2, 1.0] + [0.08 ** 2] * 2)
@@ -168,6 +184,7 @@ class DroneEKF:
 
     def update_pose(self, t_recv, pose, sigma_p, sigma_yaw, gate=16.3):
         """ArUco pose (x, y, z, yaw) received at t_recv, image taken L_v earlier."""
+        #every time a new aruco pose is updated + pose is able to be calculated, this function is called to correct estimate. - NG
         pose = np.asarray(pose, float)
         R = np.diag([max(sigma_p, 0.02) ** 2] * 3 + [max(sigma_yaw, math.radians(1.5)) ** 2])
         H = np.zeros((4, NX))
@@ -235,6 +252,8 @@ class DroneEKF:
     def update_height(self, z_meas, sigma=0.05, gate=6.6):
         """Distance sensor: height above what is below (gated: over the bed it reads ~0.85 m less). Call after
         predict(now): it is applied at the filter time and kept to be replayed after a marker-pose rewind."""
+        """Distance sensor: height above what is below (gated: over the bed it reads ~0.85 m less)."""
+        #updates estimate of height using distance sensor (time of flight reading)- NG
         if not self.initialised:
             return False
         self.meas.append((self.t, "h", (z_meas, sigma, gate)))
@@ -254,6 +273,7 @@ class DroneEKF:
 
     def update_imu_yaw(self, yaw_imu, sigma=math.radians(1.0)):
         """IMU heading = yaw + b. Call after predict(now); kept to be replayed after a marker-pose rewind."""
+        #icorporates the IMU yaw into the ekf (uses the data to get better estimates of yaw) - NG
         if not self.initialised:
             return False
         self.meas.append((self.t, "w", (yaw_imu, sigma)))
@@ -275,4 +295,5 @@ class DroneEKF:
 
     # ------------------------------------------------------------------ outputs
     def sigma_xy(self):
+        #returns the estimated horizontal position uncertainty - Ng
         return math.sqrt(max(self.P[IX, IX], self.P[IY, IY]))
