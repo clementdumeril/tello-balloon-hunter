@@ -152,7 +152,7 @@ def _launch_setup(context, *args, **kwargs):
     if _truthy(arg('publish_static_tf')):
         actions.append(Node(
             package='tf2_ros', executable='static_transform_publisher',
-            name='world_to_camera',
+            name='world_to_camera', # TODO: Update actual camera (x,y,z) position in global frame
             arguments=['--x', '0', '--y', '0', '--z', '0',
                        '--roll', '-1.5708', '--pitch', '0', '--yaw', '-1.5708',
                        '--frame-id', 'world', '--child-frame-id', camera_frame],
