@@ -1,0 +1,560 @@
+\chapter{Balloons: the external camera and the hunt}
+\label{ch:balloons}
+\sloppy
+
+The Tello camera looks at the markers to know where the drone is; it is not used to find the balloons. A second,
+fixed camera does that: a Logitech C922 USB webcam on a shelf in a corner of the room, plugged into the Windows
+laptop. This chapter follows a balloon from that camera to the drone's cage:
+
+\begin{center}
+\small
+\begin{tabularx}{\textwidth}{@{}>{\raggedright\arraybackslash}p{3.3cm} >{\raggedright\arraybackslash}p{4.6cm} >{\raggedright\arraybackslash}X@{}}
+\toprule
+Step & Code & Output \\
+\midrule
+1. Locate the camera (once) & \file{tools/ext\_camera.py locate} & \file{config/ext\_camera.yaml}: $K$, $D$, camera pose in \topic{map} \\
+2. Detect the balloons (Windows) & \file{tools/ext\_camera.py detect} & UDP JSON on 127.0.0.1:9870, JPEG pieces on :9871 \\
+3. Balloons in ROS (WSL) & \file{core/balloons\_node.py}\newline(\code{tello\_balloons}) & \topic{/balloons}, \topic{/balloons/markers},
+  \topic{/balloons/image}, TF \topic{map}$\to$\topic{ext\_camera\_optical} \\
+4. The hunt & \file{missions/hunt.py}\newline(\code{tello\_hunt}) & patrol, dash through the red balloon, back, land \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+Paths of the ROS code are relative to \file{src/tello\_driver/tello\_driver/}. Everything below is the code at
+commit \code{119ae12} plus the uncommitted lint cleanup of November 30 (Section~\ref{sec:conventions}).
+
+\begin{intuition}
+The external camera and the Tello camera solve the same problem in opposite directions. The Tello camera is
+\emph{moving} and looks at \emph{known} markers: PnP gives the camera's pose. The Logitech is \emph{fixed}: solve
+its pose once on the same wall markers, then every pixel it sees is a known ray in \topic{map}. A balloon of known
+size on that ray is a point in \topic{map}, in the same frame as the drone, so the mission can subtract the two
+positions without any calibration between the cameras.
+\end{intuition}
+
+% =====================================================================================================
+\section{The external camera (\texorpdfstring{\file{tools/ext\_camera.py}}{ext\_camera.py})}
+
+\file{tools/ext\_camera.py} runs on Windows: the USB camera is a Windows device and WSL has no
+\file{/dev/video}. It has three sub-commands:
+\begin{lstlisting}[language=bash]
+python tools/ext_camera.py list               # which index is which camera
+python tools/ext_camera.py locate --cam 1     # intrinsics + pose in map
+python tools/ext_camera.py detect --cam 1 --method colour --diameter 0.20
+python tools/ext_camera.py detect --source logs/balloons/rec_<time>.mp4   # replay
+\end{lstlisting}
+
+\func{open\_cam}{(idx, w=1280, h=720) -> cv2.VideoCapture}
+DirectShow capture at $1280\times720$; reads and drops 10 frames so that the auto exposure settles.
+
+\subsection{\texorpdfstring{\code{locate}}{locate}: self-calibration on the wall markers}
+
+No checkerboard and no tape measure. The camera sees markers on several walls, whose corners are known in
+\topic{map} (\file{config/markers.yaml}, Chapter~\ref{ch:mapping}). Those 3D$\leftrightarrow$pixel pairs are
+\emph{not on one plane}, so one (averaged) view is enough to solve the focal length, the image centre, the radial
+distortion \emph{and} the camera pose in a single least-squares problem: a PnP over all the marker corners at once,
+with the intrinsics as extra unknowns.
+
+\func{detect\_markers}{(cap, frames, dict\_name) -> (seen, img)}
+Detects the markers in \code{frames} images (default 30), refines each corner with \code{cornerSubPix}
+($5\times5$ window), and keeps, per marker id, the per-corner median over the images. A marker must have been seen
+in at least a third of the frames. The camera is fixed: the median removes the pixel noise of one image.
+
+\func{solve}{(seen, markers, size, drop\_max=4) -> dict}
+The known markers in view (at least 4, otherwise exit) give the object points $\mathbf X_{ij}$ (corner $j$ of
+marker $i$, in \topic{map}) and the image points $\mathbf x_{ij}$. \code{cv2.calibrateCamera} on that single view,
+starting from $f = w = 1280$~px ($\approx 53^\circ$ horizontal field of view) and the image centre, with the
+aspect ratio fixed, no tangential distortion and $k_3 = 0$: unknowns $f$, $c_x$, $c_y$, $k_1$, $k_2$, $R$, $\mathbf t$.
+Then, per marker, the mean reprojection error of its four corners $e_i$. If the worst one exceeds
+$\max(3\text{ px}, 3\operatorname{median}_i e_i)$, that marker is dropped (it moved since the mapping) and the
+problem is solved again, at most \code{drop\_max} = 4 times. The camera centre is $\mathbf C = -R^\top\mathbf t$.
+It also counts the walls: the number of distinct rounded marker normals.
+
+\func{cmd\_locate}{(a) -> None}
+Runs the two functions above, prints the RMS, $f$, the horizontal field of view
+$2\operatorname{atan}(w/2f)$, $k_1$, the camera position and where it looks (optical axis
+$R^\top(0,0,1)^\top$ in \topic{map}: yaw and pitch), and warns if all markers are on one wall (a plane: the focal
+length is then poorly determined). Writes \file{config/ext\_camera.yaml}:
+\code{image\_size}, \code{K}, \code{D}, \code{R\_cam\_to\_map} $= R^\top$ (the camera axes, as columns, in
+\topic{map}), \code{C\_map} $=\mathbf C$, \code{rms\_px}, the marker ids used, a time stamp. Unless
+\code{--no-show}, it saves \file{logs/ext\_camera\_locate.jpg} with the map markers re-projected in green by the
+solved camera: if a green square is off its printed marker, that marker (or the camera) moved.
+
+The file in the repository (located November 20, 21:45, after the camera was moved):
+\begin{center}\small
+\begin{tabular}{@{}ll@{}}
+\toprule
+Markers used & 20 (4, 26, 5, 49, 25, 39, 12, 7, 24, 21, 46, 10, 9, 47, 23, 19, 6, 17, 20, 8), several walls \\
+RMS & 1.02~px \\
+$f$ & 999.6~px, i.e.\ a horizontal field of view of $2\operatorname{atan}(640/999.6) = 65^\circ$ \\
+$(c_x, c_y)$ & $(639.6, 364.9)$~px \\
+$k_1, k_2$ & $+0.006$, $-0.013$ \\
+$\mathbf C$ & $(1.60, 3.22, 1.48)$~m: the corner opposite marker 49 \\
+Optical axis & $(-0.83, -0.56, +0.06)$: yaw $-146^\circ$, pitch $+4^\circ$, towards the 49 corner \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\subsection{\texorpdfstring{\code{detect}}{detect}: balloons in the map}
+
+\func{detect\_colour}{(img, min\_px=12) -> [(colour, box, score)]}
+Gaussian blur $5\times5$, HSV, one mask per colour: red $=$ H in $[0,10]\cup[170,180]$ with S $\ge 110$, V
+$\ge 60$; blue $=$ H in $[95,130]$, S $\ge 120$, V $\ge 50$. An opening ($5\times5$) removes specks, then each
+connected component is a balloon if it is at least \code{min\_px} wide and high, round-ish ($0.6 < w/h < 1.6$)
+and fills more than half its box. Score 1.0.
+
+\func{YoloWorld}{(weights) -> callable}
+The alternative detector: YOLO-World (open vocabulary, no training), frozen on the single class ``balloon'' and
+saved as \file{models/yolo\_world\_balloon.pt} the first time; the colour of each box is decided by
+\code{colour\_of} (more than 25\,\% of the box in the red or blue HSV mask). \code{--method compare} runs both and
+prints, at the end, the share of frames where each found each balloon. \file{tello.bat} uses
+\code{--method colour}: about 15 frames/s instead of about 5, and YOLO found nothing in the room on November 19.
+
+\func{to\_map}{(cal, box, diameter) -> (p, d)}
+The balloon centre in \topic{map}. The box centre $(u,v)$ is undistorted (\code{undistortPoints}) into the
+normalised ray $\mathbf r = (x_n, y_n, 1)/\lVert\cdot\rVert$. The apparent diameter is the mean of the box width and
+height, $w_{\text{px}}$, and the distance along the ray comes from similar triangles:
+$$
+d = \frac{f\,D}{w_{\text{px}}}, \qquad \mathbf p = \mathbf C + R_{\text{cam}\to\text{map}}\,(d\,\mathbf r),
+$$
+with $D$ the real balloon diameter given by \code{--diameter} (default 0.28~m in the script; \file{tello.bat}
+passes 0.20).
+
+\begin{keypoint}
+The depth comes from the size, so the size must be right. A wrong $D$ scales the distance by the same factor:
+$d_{\text{est}} = d\,D_{\text{set}}/D_{\text{true}}$, i.e.\ to first order $\delta d \approx d\,\delta D/D$.
+A 25~cm balloon 2.5~m from the camera, set as 20~cm, is placed at $2.5 \times 0.20/0.25 = 2.0$~m: 50~cm too
+close to the camera, along the ray (the first-order formula with $D = 0.20$ gives $\approx 60$~cm). The direction
+is good to a pixel; the error is almost all along the line of sight. A box that is a few pixels too small or too
+big (blur, the knot, the lighting) does the same: at 2.5~m a 20~cm balloon is $f D/d = 80$~px wide, so 4~px of
+box error is 5\,\%, 12~cm of depth.
+\end{keypoint}
+
+\func{cmd\_detect}{(a) -> None}
+Reads \file{config/ext\_camera.yaml} (without it, balloons are shown in pixels only and nothing is sent). The room
+box is the bounding box of the wall markers grown by 0.2~m, from $z = 0.1$~m to the room height: a ``balloon''
+found outside it (a blue sheet seen at 7~m on November 19, a red poster) is dropped. For each frame:
+\begin{enumerate}[nosep]
+\item optionally record the raw frame (\code{--record}, MP4 at 15~fps in \file{logs/balloons/});
+\item detect (colour and/or YOLO), convert each box with \code{to\_map}, keep those inside the room;
+\item send one UDP datagram to 127.0.0.1:9870:
+  \code{\{"t": <unix time>, "balloons": [\{"colour", "x", "y", "z", "dist", "score"\}, ...]\}}
+  (WSL mirrored networking: the Windows loopback is the WSL loopback);
+\item draw the boxes, the map positions and the frame rate on the image;
+\item every 0.2~s, the annotated image resized to $640\times360$, JPEG quality 60, cut in 1200-byte pieces, each
+  sent to 127.0.0.1:9871 with a 6-byte header \code{struct.pack("!HHH", frame, index, count)}
+  (frame number modulo 65536, index of the piece, number of pieces);
+\item show the image (Esc quits, S saves the raw and annotated image).
+\end{enumerate}
+
+\paragraph{Why the image is cut in pieces.} A $640\times360$ JPEG is 20--40~kB. One UDP datagram of that size is
+fragmented into IP packets of $\approx 1.5$~kB, and the WSL mirrored loopback drops fragmented datagrams (measured
+on November 19: nothing above $\approx 1.5$~kB arrived, the same reason the DDS profile caps its packets at 1400
+bytes, Section~\ref{sec:mapping-launch}). Pieces of $1200 + 6$ bytes are never fragmented. The receiver rebuilds a
+frame when it has all \code{count} pieces of it and drops an incomplete one when the next frame starts: a lost
+piece costs one image, 0.2~s, and never delays the next.
+
+% =====================================================================================================
+\section{Balloons in ROS (\texorpdfstring{\file{core/balloons\_node.py}}{balloons\_node.py})}
+
+\code{tello\_balloons} is started by \file{real.launch.py} (argument \code{balloons}, default \code{true}). It
+turns the UDP stream into topics in \topic{map} and puts the external camera in the TF tree.
+
+\func{Balloons.\_\_init\_\_}{() -> None}
+Parameters: \code{port} 9870 (the image on \code{port+1}), \code{window} 0.5~s (detections averaged: noise vs.\
+lag), \code{max\_age} 1.0~s (after that without detection a balloon is ``stale''), \code{diameter} 0.20~m (only
+the size of the RViz sphere), \code{ext\_camera\_file} (default \file{\$TELLO\_REPO/config/ext\_camera.yaml}). Two
+non-blocking UDP sockets bound to 0.0.0.0. The calibration file is read \emph{once}, here: it gives the static TF,
+the camera arrow and the \code{CameraInfo}; if it is missing, a warning and no external camera in TF (the balloons
+still arrive, they are computed on Windows). Timers: \code{poll} at 50~Hz, \code{publish} at 10~Hz, \code{report}
+every 5~s.
+
+\func{poll}{() -> None}
+Calls \code{poll\_image}, then empties the balloon socket. For each datagram it keeps, per colour, the detection
+with the highest \code{score} (one balloon per colour: checkpoint 1 has one red and one blue) and appends
+$(t_{\text{received}}, x, y, z)$ to that colour's history. The time is the arrival time in WSL, not the
+Windows time stamp \code{t} of the message (two clocks).
+
+\func{estimate}{() -> dict}
+Per colour: drop the detections older than \code{window}; if some remain, the estimate is their per-coordinate
+\emph{median} (robust to one wrong box), rounded to the millimetre, and is stored in \code{last}. A balloon does
+not move by itself, so once seen it \emph{stays} at its last estimate forever (hidden by the drone, out of view, a
+missed frame): \code{age} is the time since its last detection, and \code{stale} is \code{age > max\_age}.
+Output: \code{\{"red": \{"x","y","z","age","n","stale"\}, "blue": \{...\}\}}.
+
+\func{publish}{() -> None}
+At 10~Hz: the JSON of \code{estimate()} on \topic{/balloons} (\code{std\_msgs/String}), and a
+\code{MarkerArray} on \topic{/balloons/markers}: one sphere per colour of diameter \code{diameter} (alpha 0.8, or
+0.3 when stale: ``last known place, not seen right now''; deleted if never seen) plus \code{camera\_marker()}.
+
+\func{camera\_marker}{() -> Marker or None}
+A white 0.4~m arrow from $\mathbf C$ along the optical axis $R_{\text{cam}\to\text{map}}(0,0,1)^\top$.
+
+\func{poll\_image}{() -> None}
+Reads every pending piece on port 9871: header \code{"!HHH"}, a new frame number resets the piece dictionary;
+when it holds \code{count} pieces the JPEG is joined in index order and decoded. Published as
+\topic{/balloons/image} (\code{sensor\_msgs/Image}, \code{bgr8}, frame \topic{ext\_camera\_optical}), and, if the
+calibration is loaded, \topic{/balloons/camera\_info} with the same header: $K$ scaled to the image that was sent,
+$s = 640/1280 = 0.5$ on the first two rows ($f$, $c_x$, $c_y$ halved), the same distortion (it is expressed in
+normalised coordinates), $R = I$, $P = [K\,|\,0]$. RViz shows the image in a panel; with the
+\code{CameraInfo} a \code{Camera} display could overlay the 3D scene on it.
+
+\func{camera\_tf}{() -> TransformStamped}
+The static transform \topic{map}$\to$\topic{ext\_camera\_optical}: translation $\mathbf C$, rotation
+$R = R_{\text{cam}\to\text{map}}$ converted to a quaternion. The usual formula
+$$
+w = \tfrac12\sqrt{1 + R_{00} + R_{11} + R_{22}},\quad
+(x, y, z) = \frac{(R_{21}-R_{12},\ R_{02}-R_{20},\ R_{10}-R_{01})}{4w}
+$$
+divides by $w$, which vanishes for a rotation of $180^\circ$. When $w \le 10^{-3}$ the code takes instead the
+largest diagonal term $R_{ii}$, with $(j,k)$ the next two indices cyclically:
+$$
+r = \sqrt{1 + R_{ii} - R_{jj} - R_{kk}},\quad q_i = \tfrac r2,\quad q_j = \frac{R_{ji}+R_{ij}}{2r},\quad
+q_k = \frac{R_{ki}+R_{ik}}{2r},\quad w = \frac{R_{kj}-R_{jk}}{2r}.
+$$
+It is sent once with a \code{StaticTransformBroadcaster} (latched: RViz started later still gets it).
+
+\begin{keypoint}
+Both cameras now live in one TF tree (Figure~\ref{fig:tf-tree}, Chapter~\ref{ch:overview}): the Tello camera is
+\topic{map}$\to$\topic{base\_link}$\to$\topic{tello\_camera\_optical} (EKF, then the static mount), the Logitech
+is \topic{map}$\to$\topic{ext\_camera\_optical} (static, from its self-calibration). RViz's TF display shows the
+four frames \topic{map}, \topic{base\_link}, \topic{tello\_camera\_optical}, \topic{ext\_camera\_optical}; and
+\code{tf2} can express a balloon in the Tello camera frame, or the drone in the Logitech image, with no extra
+code. The calibration is read only at start: after a new \code{locate}, restart the node (or the launch).
+\end{keypoint}
+
+\func{report}{() -> None}
+Every 5~s: the balloons and the number of frames received, or a warning (throttled to 30~s) if nothing came for
+5~s (``is \code{detect} running on Windows?'').
+
+% =====================================================================================================
+\section{The hunt (\texorpdfstring{\file{missions/hunt.py}}{hunt.py})}\label{sec:hunt}
+
+\begin{lstlisting}[language=bash]
+tello.bat hunt                     # Windows: Logitech detection + ROS (min_wall:=0.4) + RViz
+ros2 run tello_driver tello_hunt   # WSL, "Tello commands" window; stay next to the drone
+ros2 run tello_driver tello_hunt --ros-args -p v_max:=1.0 -p repeat:=true -p diameter:=0.20
+\end{lstlisting}
+
+\code{Hunt} is a subclass of \code{Strike} (\file{missions/strike.py}, Chapter~\ref{ch:missions}): it inherits the
+planned legs (\code{Quintic} + \code{check} + \code{track}), the start point, the safety checks, the logs and the
+return above the pad. Any key lands, Ctrl+C lands, and the driver's guards (zone, ceiling, band, wall, no camera)
+apply as always.
+
+\subsection{Why it looks like this: the flights}
+
+\paragraph{Flight 1 (November 19).} The first \code{tello\_hunt} chose, for each patrol leg, the heading with the
+most markers in view and turned before the leg. \code{turn\_to} was the plain one of \code{Strike}: yaw only, no
+height control. During one turn the drone sank from 1.79 to 1.59~m, and the heading it had chosen faced the
+44/1/3/28 wall ($y = 3.24$), whose markers are at 2.0--2.6~m: from 1.6~m they were above the camera view. The
+drone lost its position.
+
+\paragraph{Flight 2.} \code{tello.bat hunt} never started the detection window. In a batch file, the body of
+\code{if (...) ( ... )} is parsed as one block, and the \code{rem} comment inside it contained ``\code{(UDP 9870)}'':
+its \code{)} closed the block early, the rest was parsed as separate lines and the \code{start} of the camera
+window was lost. The fix is a \code{goto} over plain lines (no parenthesised block), with a comment that says why;
+the same commit wrote \code{/d "\%\textasciitilde dp0."} instead of \code{"\%\textasciitilde dp0"} (whose trailing
+backslash escaped the closing quote).
+
+\paragraph{The redesign.} One fixed heading for the whole flight. After takeoff the drone makes \emph{one} turn,
+holding its height, and every later move is a pure translation: the camera always sees the same markers, there is
+no blind turn and no heading to choose. The patrol flies at 2.08~m (the height of marker 35, high enough for the
+markers at 1.95--2.0~m to sit in the middle of the image); for that the ceiling of the band, \code{z\_max} in
+\file{config/flight\_zone\_band.yaml}, was raised from 2.00 to 2.15~m (still inside the 1.50--2.20~m slab the
+obstacle grid was computed for). The wall guard is lowered to 0.4~m for the hunt (launch argument \code{min\_wall},
+\file{tello.bat hunt} sets \code{min\_wall:=0.4}): the cage may come 30~cm from the 49 wall, where a balloon can
+float. The heading was $-90^\circ$ (facing the 49 wall, $y = 0$) on November 20, and is $-135^\circ$ (facing the
+corner of the $y = 0$ and $x = -1.25$ walls) since November 24, at the team's request.
+
+\begin{center}\small
+\begin{tabularx}{\textwidth}{@{}l X >{\raggedright\arraybackslash}p{5cm}@{}}
+\toprule
+Heading & Walls in front & Markers in view (camera model below, over the patrol band, $z = 2.08$) \\
+\midrule
+$-90^\circ$ & $y = 0$: 49, 21, 22, 47, 12 & $\approx 5.5$ on average \\
+$-135^\circ$ & $y = 0$ (49, 21, 22, 47, 12) and $x = -1.25$ (46, 17, 23, 24) & $\approx 7$ on average \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+\subsection{Parameters}
+
+\func{Hunt.\_\_init\_\_}{() -> None}
+Calls \code{Strike.\_\_init\_\_} (so \code{v\_max} 0.8, \code{a\_max} 1.0, \code{u\_max} 0.9, \code{kp} 0.8,
+\code{ki} 0.3, \code{z\_lim} = the band $(1.70, 2.15)$, the marker map\dots\ are all available), then:
+
+\begin{center}\small
+\begin{longtable}{@{}l l p{9.2cm}@{}}
+\toprule
+Parameter & Default & Meaning \\
+\midrule
+\endhead
+\code{face\_yaw\_deg} & $-135$ & the heading kept all flight: the 47/21/46 corner \\
+\code{diameter} & 0.20~m & balloon diameter; \code{balloon\_r} = 0.10~m, contact when the centres are closer than \code{CAGE\_R} + \code{balloon\_r} = 0.20~m \\
+\code{patrol\_v} & 0.4~m/s & patrol speed \\
+\code{patrol\_timeout} & 180~s & patrol this long without a red balloon: land \\
+\code{confirm} & 1.0~s & the red balloon must be stable this long \\
+\code{through} & 0.25~m & the dash aims this far \emph{beyond} the balloon centre \\
+\code{before} & 0.5~m & after the dash, come back to this distance before the centre \\
+\code{hold} & 2.0~s & hover there (the external camera says whether the balloon moved) \\
+\code{z\_reach} & 0.25~m & a balloon centre at most this far above/below the band is reachable \\
+\code{blue\_clear} & 0.5~m & the blue balloon must be farther than this from the dash line \\
+\code{repeat} & false & after an attack, patrol again instead of landing \\
+\code{patrol\_z} & 2.08~m & patrol height (marker 35), capped at \code{z\_lim[1]} $- 0.05$ = 2.10~m \\
+\code{y\_near}, \code{y\_far} & 0.9, 2.4~m & the patrol band in map $y$ (49 wall: $y = 0$) \\
+\code{cam\_hfov\_deg}, \code{cam\_vfov\_deg} & 60, 30 & camera model for the marker count (vertical: only markers well inside the image) \\
+\code{see\_max} & 3.5~m & markers farther are not counted \\
+\code{enough\_markers} & 3 & a patrol point must see at least this many \\
+\bottomrule
+\end{longtable}
+\end{center}
+Other attributes: \code{K\_body} = $(K_X, K_Y) = (0.66, 0.83)$, which switches \code{Strike.track} to a per-body-axis
+feedforward (below); \code{hold\_z} (the height held during the turn); the red history \code{red}
+$=[(t, x, y, z)]$ and the last blue position \code{blue}; the subscription to \topic{/balloons}; \code{hunts}, the
+results.
+
+\paragraph{Per-axis feedforward in \code{Strike.track}.} When \code{K\_body} is set, the world-frame model
+feedforward $\mathbf f = \mathbf v_{\text{ff}} + \tau\mathbf a_{\text{ff}}$ is rotated into the body frame, divided
+per axis, and rotated back:
+$$
+b_f = \frac{\cos\psi f_x + \sin\psi f_y}{K_X},\quad b_l = \frac{-\sin\psi f_x + \cos\psi f_y}{K_Y},\quad
+\mathbf f' = (\cos\psi b_f - \sin\psi b_l,\ \sin\psi b_f + \cos\psi b_l).
+$$
+The hunt flies sideways as much as forward (fixed heading), where one mean $K$ is 11\,\% off on each axis.
+\code{Strike} itself keeps \code{K\_body = None} (one mean $K$, as tested).
+
+\subsection{The balloons as the mission sees them}
+
+\func{on\_balloons}{(m) -> None}
+Parses the JSON of \topic{/balloons}. A red entry that is not stale and younger than 0.5~s is appended to
+\code{red} with the \emph{reception} time; entries older than \code{confirm} + 0.5~s are dropped. The blue
+position is overwritten whenever present (stale or not: a balloon does not move).
+
+\func{red\_stable}{() -> np.array or None}
+The red balloon is accepted only if, over the last \code{confirm} seconds: there are at least
+$0.7 \times 10 \times \text{confirm} = 7$ entries (70\,\% of the 10~Hz messages), the newest is younger than 0.3~s,
+the oldest is older than $0.8\,\text{confirm}$ (it has been seen for most of the window), and every entry lies
+within 15~cm of the per-coordinate median. Returns that median.
+
+\func{red\_now}{() -> np.array or None}
+Median of the entries of the last 0.5~s, if there are at least 3: where the balloon is \emph{now}.
+
+\func{wait\_reason}{(text) -> None}
+Prints ``red balloon: \emph{why we wait}'' when the reason changes, or every 3~s.
+
+\subsection{What the Tello camera sees}
+
+\func{visible}{(p, yaw) -> (n, nearest)}
+A pure geometric model of the marker detection, used to choose patrol points. A marker of the map with centre
+$\mathbf t$ is counted from position $\mathbf p$ with heading $\psi$ if, with $\mathbf v = \mathbf t - \mathbf p$,
+$d = \lVert\mathbf v\rVert$:
+\begin{itemize}[nosep]
+\item $0.2 < d \le$ \code{see\_max} (3.5~m);
+\item horizontally within the field of view: $|\operatorname{wrap}(\operatorname{atan2}(v_y, v_x) - \psi)| \le 30^\circ$;
+\item vertically within $\pm 15^\circ$: $|\operatorname{atan2}(v_z, \sqrt{v_x^2+v_y^2})| \le 15^\circ$ (camera
+  assumed level; the real field is $\approx 43^\circ$, but markers near the top or bottom edge are often missed);
+\item seen from the front: $\mathbf n\cdot(-\mathbf v/d) \ge 0.5$, i.e.\ within $60^\circ$ of the marker normal
+  $\mathbf n$ (third column of its rotation).
+\end{itemize}
+It returns the count and the distance of the nearest counted marker.
+
+\subsection{Planning the dash}
+
+\func{plan\_dash}{(start, B) -> (traj, end, u) or (None, reason, None)}
+From the current position \code{start} to the balloon centre $\mathbf B$:
+\begin{enumerate}[nosep]
+\item \textbf{Height reach.} $z_t = \operatorname{clip}(B_z, z_{\text{lim}})$. If $|B_z - z_t| >$ \code{z\_reach},
+  refuse with ``centre at 2.60~m, the drone flies 1.70--2.15~m: put it between 1.50 and 2.35~m''.
+\item \textbf{Direction.} $\mathbf u$ = the horizontal unit vector from \code{start} to $\mathbf B$ (the heading
+  direction if they are closer than 5~cm). The target is $\mathbf B_t = (B_x, B_y, z_t)$.
+\item \textbf{Blue balloon.} If the blue one is known, its horizontal distance to the segment
+  \code{start}$\to\mathbf B_t$ (projection clipped to the segment) must be at least \code{blue\_clear}, else
+  ``the blue balloon is on the way''.
+\item \textbf{Gain for this direction.} The dash direction in the body frame is $\varphi =
+  \operatorname{atan2}(u_y, u_x) - \psi_{\text{face}}$; the planner uses the gain of the ellipse with semi-axes
+  $K_X$, $K_Y$:
+  $$ K(\varphi) = \Big(\big(\cos\varphi/K_X\big)^2 + \big(\sin\varphi/K_Y\big)^2\Big)^{-1/2}, $$
+  0.66 straight ahead, 0.83 sideways. \code{Quintic} stretches $T$ until the command $(v + \tau a)/K$ stays below
+  \code{u\_max}: a sideways dash is planned faster than a forward one.
+\item \textbf{Through, then shorter.} For $\text{beyond} = 0.25, 0.20, \dots$ (steps of 5~cm), the end is
+  $\mathbf B_t + \text{beyond}\,\mathbf u$ and the first quintic accepted by \code{check} (free space, height
+  limits) is returned. Aiming 25~cm \emph{beyond} the centre means the cage touches the balloon while still fast,
+  not at the end of a decelerating move. Near a wall or the zone edge the end is pulled back; the loop stops when
+  $\text{beyond} < -(\text{CAGE\_R} + r - 0.04)$, i.e.\ when even the end point would not reach 4~cm into the
+  contact distance: ``too close to an obstacle / outside the flight zone''.
+\end{enumerate}
+
+\func{qkw}{() -> dict}
+Overrides \code{Strike.qkw}: \code{K} = $\min(K_X, K_Y) = 0.66$ for every other leg (patrol, climb, back), the
+safe choice for a leg in any direction.
+
+\subsection{Patrol}
+
+\func{patrol\_points}{() -> [(point, n)]}
+The patrol rectangle is the flight zone between $y = \max(y_{\min}, \text{y\_near})$ and
+$\min(y_{\max}, \text{y\_far})$: with the band zone, $x \in [-0.86, 0.94]$, $y \in [0.9, 2.4]$. Each of its four
+corners is pulled towards the centre in 41 steps until it has room (\code{roomy(.., 0.30)}) and
+\code{visible(.., face)} counts at least \code{enough\_markers}. Corners that never qualify are skipped; if none
+does, the patrol is the centre alone. At $-135^\circ$ the corner $(-0.86, 0.9)$ sees one marker (17) and
+$(-0.86, 2.4)$ one (25); $(0.94, 2.4)$, far from both faced walls, sees 19.
+
+\func{red\_ready}{() -> bool}
+At most 5 times a second (it plans a trajectory; the previous answer is returned in between): \code{red\_stable()},
+then \code{plan\_dash(here(), B)}; if refused, \code{wait\_reason(why)}. True when the balloon is stable and a dash
+to it is possible.
+
+\func{patrol\_until\_red}{() -> bool}
+Prints the patrol points with their marker counts, then, until \code{patrol\_timeout}: if \code{red\_ready()},
+return True; otherwise a quintic to the next point at \code{patrol\_v} (0.6~m/s$^2$), heading \code{face}, with
+\code{stop=red\_ready}: the leg is interrupted at once when the balloon becomes ready (\code{track} checks
+\code{stop()} first at every step). With a single point it hovers 0.5~s per loop. False after the timeout.
+
+\subsection{The one turn}
+
+\func{turn\_to}{(yaw\_t, timeout=6.0) -> None}
+Overrides \code{Strike.turn\_to}. Turn in place with $\omega = \operatorname{clip}(1.2e_\psi, \pm0.6)$ (0.6 instead of
+0.9: slow enough for the markers to stay detected while the image sweeps), done within $6^\circ$, using the EKF
+yaw if fresh ($<0.6$~s) else the IMU \code{yaw\_estimate}. New: \emph{height hold} while the pose is fresh,
+$c_z = \operatorname{clip}(1.5(z_{\text{hold}} - z), \pm0.4)$ (Flight 1: a plain yaw command let the drone sink
+1.79 $\to$ 1.59~m).
+
+\func{face\_wall}{() -> None}
+Sets \code{hold\_z} = \code{patrol\_z}, prints the turn (``Turning $+$xx deg to face the 47/21/46 corner (heading
+$-135$), climbing to 2.08~m''), \code{turn\_to(face, timeout=8)}, then a slow quintic straight up (0.3~m/s,
+0.6~m/s$^2$) to \code{patrol\_z}, same heading, tolerance 8~cm.
+
+\subsection{The attack}
+
+\func{attack}{() -> bool}
+True when a dash was flown.
+\begin{enumerate}[nosep]
+\item \code{t\_seen} = now; $\mathbf B$ = \code{red\_stable()} (none: return False).
+\item \textbf{Stop}: zero command for 0.2~s (end the patrol leg).
+\item \textbf{Re-read}: if \code{red\_now()} differs from $\mathbf B$ by 3--40~cm, aim at it instead (the balloon
+  drifted a little; more than 40~cm is treated as a wrong detection).
+\item \textbf{Plan} \code{plan\_dash(here(), B)}; refused: print ``cannot attack: \dots'' and return False (the
+  patrol goes on).
+\item \textbf{Dash}: print the plan (``RED BALLOON at (...): dash 1.14~m in 3.8~s, same heading (9 markers in
+  view)''), \code{track(traj, face, "dash", settle=0.4, tol=0.15)}.
+\item \textbf{Closest approach} \code{closest\_to(B, t\_dash)}: minimum 3D distance between the logged
+  positions (\file{tracking.csv}) and $\mathbf B$ since the start of the dash.
+\item \textbf{Back}: a quintic (0.5~m/s, 0.6~m/s$^2$) to $\mathbf B - \text{before}\,\mathbf u$ at the dash height
+  (on the side it came from), or to the start of the dash if that point has no room.
+\item \textbf{Hold} \code{hold} seconds, then \code{red\_now()}: how far the balloon moved.
+\item \textbf{Hit} if $\text{closest} < \text{CAGE\_R} + r + 0.03 = 0.23$~m, or the balloon moved more than 10~cm.
+\end{enumerate}
+The result (reaction time \code{t\_dash} $-$ \code{t\_seen}, dash duration, closest approach, time blind
+(\code{frozen}), RMS tracking error, moved, hit, $\mathbf B$) is appended to \code{hunts} and printed.
+
+\func{closest\_to}{(B, t0) -> float}
+Flushes and re-reads \file{tracking.csv}; minimum distance to $\mathbf B$ of the rows logged since \code{t0}.
+
+\func{main}{() -> None}
+\code{prepare()} (takeoff, start point, move to the zone centre); abort without a flight zone (``the hunt needs the
+free space''); \code{face\_wall()}; then \code{while patrol\_until\_red(): if attack() and not repeat: break}
+(an attack refused at the last moment patrols on); \code{summary()}; \code{return\_home()}; land.
+
+\func{summary}{() -> None}
+Writes \file{hunts.csv} (hit, closest in cm, reaction, dash and blind times, moved, RMS, $\mathbf B$) in the
+session folder and prints it.
+
+\subsection{State machine of \texorpdfstring{\texttt{tello\_hunt}}{tello\_hunt}}
+
+\begin{center}
+\small
+\begin{tabularx}{\linewidth}{@{}lXl@{}}
+\toprule
+State & Behaviour & Transition $\rightarrow$ next \\
+\midrule
+PREPARE & takeoff, climb (band middle, 1.92~m), \code{p0}, move to the zone centre & no zone $\rightarrow$ abort; else FACE \\
+FACE & \code{turn\_to}$(-135^\circ)$ holding 2.08~m, then climb to 2.08~m & $\rightarrow$ PATROL \\
+PATROL & quintic legs between the patrol points, heading fixed, 0.4~m/s & \code{red\_ready} $\rightarrow$ STOP; 180~s $\rightarrow$ SUMMARY \\
+(waiting) & balloon unstable, too high/low, blue on the line, no free dash: reason printed every 3~s & stays in PATROL \\
+STOP & zero command 0.2~s, re-read the balloon & plan ok $\rightarrow$ DASH; refused $\rightarrow$ PATROL \\
+DASH & quintic to 25~cm beyond the centre (shortened if needed), per-axis feedforward & $\rightarrow$ BACK \\
+BACK & quintic to 0.5~m before the centre & $\rightarrow$ HOLD \\
+HOLD & hover 2~s, hit or miss & \code{repeat} $\rightarrow$ PATROL; else SUMMARY \\
+SUMMARY & \file{hunts.csv}, \code{return\_home} & $\rightarrow$ LAND \\
+any track step & pose older than 0.6~s: reference frozen, hover (counted as ``blind'') & pose back $\rightarrow$ same state \\
+any & key, battery, obstacle, \code{pose\_age} $>15$~s & $\rightarrow$ LAND \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+\subsection{Test on the fake drone}
+
+On November 30 the mission ran on the fake drone (\code{mock:=true}, never the real one):
+\begin{itemize}[nosep]
+\item the four patrol points saw 3, 9, 16 and 3 markers;
+\item a red balloon placed at 2.6~m was refused with its reason (``centre at 2.60~m, the drone flies 1.70--2.15~m:
+  put it between 1.50 and 2.35~m''), and the patrol went on;
+\item with the blue balloon on the line, the drone waited (``the blue balloon is on the way'');
+\item then the dash: 1.14~m in 3.8~s, closest approach 5~cm from the centre, 0.2~s from the attack decision to the
+  dash, never blind, back 0.5~m before the balloon, then landing.
+\end{itemize}
+What the simulator cannot test: losing the markers in a real turn or dash (the fake camera always detects what
+its model says it sees), and the real error of the balloon position, which comes from the Logitech image and the
+diameter.
+
+\begin{keypoint}
+Before flying: measure the balloon. Either slide it between two books and measure the gap (the short side of an
+A4 sheet is 21~cm, a handy reference), or wrap a string around its widest part and take $D = C/\pi$. Put that
+$D$ in \file{tello.bat} (\code{--diameter}) and, for the contact test, in \code{tello\_hunt}'s \code{diameter}. Then
+check in RViz, with the drone on the ground, that the red sphere sits on the real balloon in the Logitech image
+and in the 3D view (move the balloon, the sphere must follow). A sphere too close to the camera means a
+\code{--diameter} too small.
+\end{keypoint}
+
+% =====================================================================================================
+\section{Code review notes}
+
+\begin{review}
+All items were checked in the code at \code{119ae12} plus the November 30 working tree. No code was modified.
+\begin{enumerate}[leftmargin=*]
+\item \textbf{The patrol band is in map $y$, not the distance to the faced walls.} \code{y\_near}/\code{y\_far}
+  (\file{missions/hunt.py}, \code{patrol\_points}) were written for the $-90^\circ$ heading, where $y$ is the
+  distance to the 49 wall. At $-135^\circ$ the camera also faces the $x = -1.25$ wall, whose distance is
+  $x + 1.25$, not bounded by the band: the corners $(-0.86, 0.9)$ and $(-0.86, 2.4)$ see one marker each and are
+  pulled far towards the middle. A band along the viewing direction (distance to the corner) would match the heading.
+\item \textbf{Depth from size.} The position of the balloon is only as good as \code{--diameter} and the box size
+  (Section on \code{to\_map}): a 5~cm error on a 25~cm balloon is 50~cm at 2.5~m, along the camera ray. Three
+  separate values exist: \code{ext\_camera.py --diameter} (default 0.28, \file{tello.bat} 0.20: the one that sets
+  the position), \code{tello\_hunt diameter} (contact radius) and \code{tello\_balloons diameter} (sphere size).
+  Nothing checks they agree.
+\item \textbf{No consistency check of the Logitech position.} The mission trusts \topic{/balloons} as is: nothing
+  compares it with a second cue (e.g.\ the balloon's direction in the Tello image when it is in view, or a
+  sanity check of its height against where balloons can be). A wrong \code{locate} (camera bumped after the
+  calibration) moves every balloon silently; only the RViz check catches it.
+\item \textbf{One attack only unless \code{repeat}.} After a miss the drone lands; with \code{repeat:=true} the
+  same (still stable) balloon is attacked again from wherever the drone is, with no limit on the number of tries
+  and a fresh 180~s patrol timeout each time.
+\item \textbf{\code{z\_reach} larger than the contact distance.} \code{z\_reach} = 0.25~m but the contact test is
+  $0.20 + 0.03$~m: a balloon 0.24~m above the band passes \code{plan\_dash} yet cannot be touched by a horizontal dash
+  at the band top (closest approach $\ge 0.24$~m, reported as MISSED). \code{z\_reach} $\le$ \code{CAGE\_R} $+ r$
+  would refuse it with the height message instead.
+\item \textbf{Colour detections all score 1.0.} \code{tello\_balloons} keeps, per message and colour, the detection
+  with the highest score, using \code{>=}: with the colour method every score is 1.0, so the \emph{last} red blob
+  of the list wins, not the largest or roundest. Any other red object inside the room box can replace the balloon.
+\item \textbf{The reaction time starts at the decision, not at the detection.} \code{t\_seen} is taken at the start
+  of \code{attack()}, after the \code{confirm} window (1~s) and the 0.5~s median of the balloons node; the
+  ``0.2~s from detection to dash'' is the stop only. The real latency balloon-seen $\to$ dash is about 1.5~s more.
+\item \textbf{The dash starts while the drone still moves.} The patrol leg is cut by \code{stop}, 0.2~s of zero
+  command is sent, and the quintic starts at rest from \code{here()}; with the 0.35~s command delay the drone is
+  still drifting at up to 0.4~m/s. The feedback absorbs it, but the planned duration is optimistic.
+\item \textbf{Searches turn towards the takeoff heading.} \code{Mission.run} with its default
+  \code{search\_on\_loss=True} (used by the 0.2~s stop, the 2~s hold and \code{recentre}) turns towards
+  \code{p0[3]}, the heading at takeoff, when the pose is lost for 1~s; \code{return\_home} also recentres to that
+  heading. Both are turns away from the fixed heading the design relies on. Passing \code{search\_on\_loss=False}
+  in the hold and searching around \code{face} would keep the rule.
+\item \textbf{A patrol leg that \code{check} refuses is skipped without a command.} \code{track} returns
+  \code{None} at once; with every leg refused the loop spins without sending anything (the driver's command
+  timeout makes the drone hover) and prints ``trajectory refused'' at loop speed until \code{patrol\_timeout}.
+\item \textbf{\code{ext\_camera.py solve}: the last drop is not re-solved.} If the fifth solve still finds an
+  outlier, the marker is popped from \code{ids} after the loop's last iteration: the returned $K$, pose and RMS
+  include it while \code{ids} and the per-marker errors (zipped with the shorter list) do not.
+\item \textcolor{OliveGreen}{\textbf{[Fixed in v1.4.]}} \textbf{Stale comments on the band.} \file{real.launch.py},
+  \file{tello.bat}, \file{core/safety.py} and \file{missions/base.py} still said ``1.70--2.00~m, climbs to 1.85~m'';
+  they now say 1.70--2.15~m and 1.92~m.
+\end{enumerate}
+\end{review}
+\fussy

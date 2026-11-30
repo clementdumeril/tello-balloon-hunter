@@ -31,17 +31,17 @@ STILL_PX = 3.0                    # mean corner motion between frames still coun
 STILL_TIME = 0.3                  # seconds still before the photo
 SHARP_MIN = 30.0                  # Laplacian variance on the board (below = blurry)
 MIN_VIEWS, MAX_VIEWS = 15, 40
-WIN = "Calibration de la camera"
+WIN = "Camera calibration"
 PHOTOS = Path(__file__).resolve().parent.parent / "logs" / "calibration"
 
 CHECKS = [  # key, label, test on the measurement
-    ("near", "Près (damier grand dans l'image)", lambda m: m["w"] > 0.45),
-    ("far", "Loin (damier petit, ~1 m)", lambda m: m["w"] < 0.28),
-    ("left", "Penché : tourné vers un côté", lambda m: m["th"] < -TILT),
-    ("right", "Penché : tourné vers l'autre côté", lambda m: m["th"] > TILT),
-    ("up", "Basculé : haut vers l'arrière", lambda m: m["tv"] < -TILT),
-    ("down", "Basculé : haut vers l'avant", lambda m: m["tv"] > TILT),
-    ("roll", "Tourné en losange (~45°)", lambda m: 25 <= abs(m["roll"]) <= 65),
+    ("near", "Near (board large in the image)", lambda m: m["w"] > 0.45),
+    ("far", "Far (board small, ~1 m)", lambda m: m["w"] < 0.28),
+    ("left", "Tilted: turned to one side", lambda m: m["th"] < -TILT),
+    ("right", "Tilted: turned to the other side", lambda m: m["th"] > TILT),
+    ("up", "Tipped: top away from the camera", lambda m: m["tv"] < -TILT),
+    ("down", "Tipped: top towards the camera", lambda m: m["tv"] > TILT),
+    ("roll", "Rotated as a diamond (~45°)", lambda m: 25 <= abs(m["roll"]) <= 65),
 ]
 
 try:
@@ -102,7 +102,7 @@ def draw(frame, cov_cells, cov_checks, n_views, status, color, corners, flash, h
     d = ImageDraw.Draw(img, "RGBA")
     d.rectangle((0, 0, W, 40), fill=(15, 20, 25, 215))
     n_cells = len(cov_cells)
-    d.text((12, 6), f"Calibration · photos {n_views} · cases vertes {n_cells}/{GRID * GRID}", font=F_BIG, fill=(240, 245, 245))
+    d.text((12, 6), f"Calibration · photos {n_views} · green cells {n_cells}/{GRID * GRID}", font=F_BIG, fill=(240, 245, 245))
     # checklist
     x0, y0 = W - 330, 52
     d.rectangle((x0 - 10, y0 - 8, W - 8, y0 + 26 * len(CHECKS) + 4), fill=(15, 20, 25, 190))
@@ -111,31 +111,31 @@ def draw(frame, cov_cells, cov_checks, n_views, status, color, corners, flash, h
         d.text((x0, y0 + 26 * i), ("● " if done else "○ ") + label, font=F_TXT, fill=(130, 230, 140) if done else (235, 235, 235))
     d.rectangle((0, H - 62, W, H), fill=(15, 20, 25, 215))
     d.text((12, H - 58), status, font=F_ST, fill=color)
-    d.text((12, H - 28), hint or "Bouge le damier partout dans l'image, puis penche-le · C = calculer · Échap = quitter",
+    d.text((12, H - 28), hint or "Move the board all over the image, then tilt it · C = compute · Esc = quit",
            font=F_TXT, fill=(255, 205, 120) if hint else (170, 180, 185))
     return cv2.cvtColor(np.array(img), cv2.COLOR_RGB2BGR)
 
 
 def verdict(rms):
     if rms < 0.35:
-        return "EXCELLENTE", (120, 230, 140)
+        return "EXCELLENT", (120, 230, 140)
     if rms < 0.6:
-        return "BONNE", (120, 230, 140)
+        return "GOOD", (120, 230, 140)
     if rms < 1.0:
-        return "MOYENNE : à refaire si possible", (255, 205, 120)
-    return "MAUVAISE : recommence (damier pas plat ? flou ?)", (255, 120, 120)
+        return "AVERAGE: redo it if you can", (255, 205, 120)
+    return "BAD: start again (board not flat? blurry?)", (255, 120, 120)
 
 
 def missing_hint(cov_cells, cov_checks):
-    names = {(0, 0): "en haut à gauche", (0, 1): "en haut", (0, 2): "en haut à droite", (1, 0): "à gauche",
-             (1, 1): "au centre", (1, 2): "à droite", (2, 0): "en bas à gauche", (2, 1): "en bas", (2, 2): "en bas à droite"}
+    names = {(0, 0): "top left", (0, 1): "top", (0, 2): "top right", (1, 0): "left",
+             (1, 1): "centre", (1, 2): "right", (2, 0): "bottom left", (2, 1): "bottom", (2, 2): "bottom right"}
     cells = [names[c] for c in sorted(set(names) - cov_cells)]
     checks = [label.split(" (")[0].lower() for k, label, _ in CHECKS if k not in cov_checks]
     parts = []
     if cells:
-        parts.append("il manque l'image " + ", ".join(cells[:3]) + ("…" if len(cells) > 3 else ""))
+        parts.append("image still missing: " + ", ".join(cells[:3]) + ("…" if len(cells) > 3 else ""))
     if checks:
-        parts.append("à faire : " + checks[0])
+        parts.append("to do: " + checks[0])
     return " · ".join(parts)
 
 
@@ -152,14 +152,14 @@ def run(frames_iter, save=True, show=True, photo_dir=None):
             K0 = np.array([[f0, 0, size[0] / 2], [0, f0, size[1] / 2], [0, 0, 1]])
         complete = len(cov_cells) == GRID * GRID and len(obj) >= MIN_VIEWS and (len(cov_checks) >= 5 or len(obj) >= 25)
         if complete or len(obj) >= MAX_VIEWS:
-            print("Assez de photos variées : calcul de la calibration.")
+            print("Enough varied photos: computing the calibration.")
             break
         gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
         found, corners = cv2.findChessboardCorners(gray, (COLS, ROWS),
                                                    cv2.CALIB_CB_ADAPTIVE_THRESH | cv2.CALIB_CB_NORMALIZE_IMAGE | cv2.CALIB_CB_FAST_CHECK)
         take = False
         if not found:
-            status, color = "Damier non détecté : montre-le EN ENTIER à la caméra", (255, 150, 120)
+            status, color = "Board not detected: show ALL of it to the camera", (255, 150, 120)
             still_since, last_pts, corners = None, None, None
         else:
             corners = cv2.cornerSubPix(gray, corners, (11, 11), (-1, -1), crit)
@@ -173,30 +173,30 @@ def run(frames_iter, save=True, show=True, photo_dir=None):
             new_cells, new_checks, different = novelty(m, cov_cells, cov_checks, views)
             useful = bool(new_cells or new_checks) or (different and len(obj) < MIN_VIEWS)
             if sharp < SHARP_MIN:
-                status, color, still_since = "Image floue : bouge plus doucement, éclaire la pièce", (255, 150, 120), None
+                status, color, still_since = "Blurry image: move more slowly, light the room", (255, 150, 120), None
             elif not useful:
-                status, color, still_since = "Déjà en photo : change de position", (255, 205, 120), None
+                status, color, still_since = "Already photographed: change position", (255, 205, 120), None
             elif moving:
-                status, color, still_since = "Nouveau : tiens-le immobile un instant…", (255, 205, 120), None
+                status, color, still_since = "New: hold it still for a moment…", (255, 205, 120), None
             else:
                 still_since = still_since or time.time()
-                status, color = "Ne bouge plus…", (120, 230, 140)
+                status, color = "Hold still…", (120, 230, 140)
                 take = time.time() - still_since >= STILL_TIME
         k, closed = 255, False
         if show:
             hint = missing_hint(cov_cells, cov_checks)
             if len(obj) >= 10:
-                hint = "Assez de photos : appuie sur C pour calculer (ou continue pour l'améliorer)"
+                hint = "Enough photos: press C to compute (or go on to improve it)"
             cv2.imshow(WIN, draw(frame, cov_cells, cov_checks, len(obj), status, color,
                                  corners if found else None, time.time() < flash_until, hint))
             k = cv2.waitKey(1) & 0xFF
             closed = cv2.getWindowProperty(WIN, cv2.WND_PROP_VISIBLE) < 1
         if k == 27 or closed:
             if len(obj) >= 10:
-                print(f"Fermeture avec {len(obj)} photos : calcul quand même.")
+                print(f"Closed with {len(obj)} photos: computing anyway.")
                 break
-            print(f"Abandon avec {len(obj)} photos (il en faut 10) : rien n'est calculé."
-                  + (f" Les photos sont gardées dans {photo_dir}." if photo_dir and obj else ""))
+            print(f"Stopped with {len(obj)} photos (10 needed): nothing computed."
+                  + (f" The photos are kept in {photo_dir}." if photo_dir and obj else ""))
             return None
         if k in (ord("c"), ord("C")) and len(obj) >= 10:
             break
@@ -209,9 +209,9 @@ def run(frames_iter, save=True, show=True, photo_dir=None):
             still_since, flash_until = None, time.time() + 0.25
             if photo_dir:
                 cv2.imwrite(str(Path(photo_dir) / f"calib_{len(obj):02d}.jpg"), frame, [cv2.IMWRITE_JPEG_QUALITY, 95])
-            print(f"photo {len(obj)} : cases {len(cov_cells)}/{GRID * GRID}, coché {sorted(cov_checks)}")
+            print(f"photo {len(obj)}: cells {len(cov_cells)}/{GRID * GRID}, checked {sorted(cov_checks)}")
     if len(obj) < 10:
-        print(f"Seulement {len(obj)} photos : il en faut au moins 10. Relance le script.")
+        print(f"Only {len(obj)} photos: at least 10 are needed. Run the script again.")
         return None
     rms, K, D, rv, tv = cv2.calibrateCamera(obj, img_pts, size, None, None)
     errs = [float(np.sqrt(np.mean(np.sum((cv2.projectPoints(o, r, t, K, D)[0].reshape(-1, 2) - p.reshape(-1, 2)) ** 2, 1))))
@@ -221,17 +221,19 @@ def run(frames_iter, save=True, show=True, photo_dir=None):
         rms, K, D, _, _ = cv2.calibrateCamera([obj[i] for i in keep], [img_pts[i] for i in keep], size, None, None)
     word, color = verdict(rms)
     f_exp = size[0] / 2 / math.tan(math.radians(55.6) / 2)  # ~910 px at 960x720 (Nov 9 calibration)
-    f_note = "" if abs(K[0, 0] / f_exp - 1) < 0.2 else f"  ATTENTION : focale {K[0, 0]:.0f} px loin des ~{f_exp:.0f} attendus (damier mal imprimé ?)"
+    f_note = ("" if abs(K[0, 0] / f_exp - 1) < 0.2
+              else f"  WARNING: focal length {K[0, 0]:.0f} px far from the expected ~{f_exp:.0f} (board printed at the wrong scale?)")
     missing = [label for key, label, _ in CHECKS if key not in cov_checks]
-    print(f"Calibration {word} : erreur {rms:.2f} px ({len(keep)} photos utilisées sur {len(obj)})\n"
-          f"fx {K[0, 0]:.1f}  fy {K[1, 1]:.1f}  cx {K[0, 2]:.1f}  cy {K[1, 2]:.1f}  distorsion {np.round(np.ravel(D)[:5], 3).tolist()}{f_note}"
-          + (f"\nNon couvert : {', '.join(missing)}" if missing else ""))
+    print(f"Calibration {word}: error {rms:.2f} px ({len(keep)} of {len(obj)} photos used)\n"
+          f"fx {K[0, 0]:.1f}  fy {K[1, 1]:.1f}  cx {K[0, 2]:.1f}  cy {K[1, 2]:.1f}  "
+          f"distortion {np.round(np.ravel(D)[:5], 3).tolist()}{f_note}"
+          + (f"\nNot covered: {', '.join(missing)}" if missing else ""))
     if save:
         save_calib(CALIB, K, D, size, rms)
-        print(f"Enregistrée dans {CALIB}")
+        print(f"Saved to {CALIB}")
     if show and frame is not None:
-        end = draw(cv2.undistort(frame, K, D), cov_cells, cov_checks, len(obj), f"Calibration {word} : erreur {rms:.2f} px",
-                   color, None, False, "Image corrigée : les lignes droites doivent être droites · une touche pour fermer")
+        end = draw(cv2.undistort(frame, K, D), cov_cells, cov_checks, len(obj), f"Calibration {word}: error {rms:.2f} px",
+                   color, None, False, "Corrected image: straight lines must be straight · any key to close")
         cv2.imshow(WIN, end)
         cv2.waitKey(0)
         cv2.destroyAllWindows()
@@ -257,19 +259,19 @@ def main():
             if ok:
                 obj.append(board_points())
                 pts.append(cv2.cornerSubPix(gray, c, (11, 11), (-1, -1), (cv2.TERM_CRITERIA_EPS + cv2.TERM_CRITERIA_MAX_ITER, 30, 0.001)))
-        print(f"{len(obj)}/{len(files)} photos utilisables dans {a.from_photos}")
+        print(f"{len(obj)}/{len(files)} usable photos in {a.from_photos}")
         if len(obj) < 10:
-            sys.exit("Il faut au moins 10 photos utilisables.")
+            sys.exit("At least 10 usable photos are needed.")
         rms, K, D, _, _ = cv2.calibrateCamera(obj, pts, size, None, None)
         save_calib(CALIB, K, D, size, rms)
-        print(f"Calibration {verdict(rms)[0]} : erreur {rms:.2f} px · fx {K[0, 0]:.1f} fy {K[1, 1]:.1f} cx {K[0, 2]:.1f} cy {K[1, 2]:.1f}")
-        print(f"Enregistrée dans {CALIB}")
+        print(f"Calibration {verdict(rms)[0]}: error {rms:.2f} px · fx {K[0, 0]:.1f} fy {K[1, 1]:.1f} cx {K[0, 2]:.1f} cy {K[1, 2]:.1f}")
+        print(f"Saved to {CALIB}")
         return
     print(__doc__)
     from datetime import datetime
     photo_dir = PHOTOS / datetime.now().strftime("%Y%m%d_%H%M%S")
     photo_dir.mkdir(parents=True, exist_ok=True)
-    print(f"Photos enregistrées au fur et à mesure dans {photo_dir}")
+    print(f"Photos saved as they are taken in {photo_dir}")
     run(tello_stream(), photo_dir=photo_dir)
 
 

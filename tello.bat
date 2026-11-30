@@ -48,7 +48,7 @@ goto wifi_wait
 echo Connected to %TELLO_SSID%.
 
 :start_ros
-rem ---- 2. ROS: driver + localizer + EKF + RViz (band mode, climbs to 1.85 m after takeoff)
+rem ---- 2. ROS: driver + localizer + EKF + RViz (band mode, climbs to 1.92 m after takeoff)
 echo Starting ROS %LAUNCH_ARGS% ...
 start "Tello ROS - Ctrl+C here lands and stops everything" wsl.exe bash -c "%ROS_ENV% && ros2 launch tello_driver real.launch.py %LAUNCH_ARGS%; echo; read -p 'ROS stopped. Press ENTER to close.'"
 

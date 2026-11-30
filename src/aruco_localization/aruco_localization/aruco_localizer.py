@@ -22,8 +22,7 @@ from sensor_msgs.msg import CameraInfo, Image
 from tf2_ros import Buffer, TransformBroadcaster, TransformListener
 from visualization_msgs.msg import Marker as VizMarker
 
-from aruco_localization.marker_map import (aruco_dictionary, load_marker_map, matrix_from_quat,
-                                           quat_from_matrix)
+from aruco_localization.marker_map import aruco_dictionary, load_marker_map, matrix_from_quat, quat_from_matrix
 
 
 class Detector:
@@ -62,11 +61,11 @@ class ArucoLocalizer(Node):
         # TF child frame for the ArUco pose. base_link_aruco by default (base_link belongs to the EKF);
         # the real-drone launch sets base_link until the EKF exists, so RViz shows the camera on the drone.
         self.child_frame = p("child_frame", "base_link_aruco").value
-        self.detector = Detector(self.cfg.get("dictionary", "DICT_6X6_50")) # TODO: REVIEW WHETHER THIS SHOULD BE 6x6_50 - MY
+        self.detector = Detector(self.cfg.get("dictionary", "DICT_6X6_50"))  # the printed markers: config/markers.yaml
         self.bridge = CvBridge()
         self.K = self.D = None
         self.T_base_cam = None
-        self.n = 0 # Image count - MY
+        self.n = 0  # images processed
         self.ambiguous = 0
         self.saved = 0
 
@@ -99,7 +98,8 @@ class ArucoLocalizer(Node):
 
     def on_info(self, m):
         self.K = np.array(m.k, dtype=float).reshape(3, 3) # m.K is intrinsic camera matrix published on tello/camera_info topic - MY
-        self.D = np.array(m.d, dtype=float) if len(m.d) else np.zeros(5) # m.D is list of distortion coefficients published on /tello/camera_info topic - MY
+        # m.d: the distortion coefficients published on /tello/camera_info - MY
+        self.D = np.array(m.d, dtype=float) if len(m.d) else np.zeros(5)
 
     def camera_mount(self):
         if self.T_base_cam is None:

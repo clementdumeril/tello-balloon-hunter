@@ -1,0 +1,10 @@
+# Code style of the repo: `ruff check .` must pass before a push (pip install ruff).
+line-length = 140
+extend-exclude = ["docs/book/figures"]  # one-off plotting scripts for the book figures
+
+[lint]
+select = ["E", "W", "F", "I", "B007"]
+
+[lint.per-file-ignores]
+"tools/zone_view.py" = ["E501"]                # the HTML/JS page is one long string
+"src/tello_driver/tello_driver/core/zone.py" = ["E741"]  # I = the inside mask, as in the maths

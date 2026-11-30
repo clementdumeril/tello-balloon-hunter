@@ -12,7 +12,8 @@ of the room scan; the driver also stops before any marker closer than 0.7 m (its
 
 SAFETY: ANY KEY = stop and land. Ctrl+C = land. Automatic landing if the drone leaves the flight zone
 (+0.3 m tolerance), if no marker is seen for 12 s, or on low battery. Markers lost for more than 1 s:
-the drone stops and turns to look for them (towards the marker it is going to, then sweeping +-40 deg). The driver's ceiling guard (2.6 m) always applies.
+the drone stops and turns to look for them (towards the marker it is going to, then sweeping +-40 deg).
+The driver's ceiling guard (2.6 m) always applies.
 """
 import math
 import os
@@ -21,8 +22,8 @@ import time
 from pathlib import Path
 
 import numpy as np
-
 from aruco_localization.marker_map import load_marker_map
+
 from tello_driver.core import model as M
 from tello_driver.missions.base import Abort, Mission, run, wrap
 

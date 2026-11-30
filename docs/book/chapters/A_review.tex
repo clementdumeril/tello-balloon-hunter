@@ -59,6 +59,48 @@ the chapters mark them \textcolor{OliveGreen}{\textbf{[Fixed in v1.1]}}.
   lowest point over the east furniture 2.08\,m, maximum $x$ 0.77\,m.
 \end{itemize}
 
+\section{Changes in version 1.4}\label{sec:v14}
+
+Code from commit \code{3931008} (November 19) to \code{119ae12} (November 30), plus the uncommitted lint cleanup of
+November 30. Chapter~\ref{ch:balloons} documents the new code; the other chapters were updated where they had
+become stale.
+
+\begin{enumerate}[leftmargin=*]
+\item \textbf{The hunt, redesigned} (\file{missions/hunt.py}, \code{tello\_hunt}, a subclass of \code{Strike}).
+  After two flights on November 19: one fixed heading for the whole flight ($-90^\circ$ on November 20,
+  $-135^\circ$ facing the 47/21/46 corner since November 24, about 7 markers in view instead of 5.5), one turn
+  after takeoff that holds the height (a plain turn had sunk the drone 1.79 $\to$ 1.59~m and lost the markers),
+  every other move a pure translation; patrol at 2.08~m on points where the camera model sees at least 3 markers;
+  the red balloon must be stable for 1~s and reachable, the blue one off the line; the dash aims 25~cm beyond the
+  balloon centre, with a per-body-axis gain, then comes back 0.5~m before it. \code{Strike.track} gained
+  \code{stop} (cut a leg at once) and \code{K\_body} (per-axis feedforward), and returns the blind time.
+\item \textbf{Balloons node and TF} (\file{core/balloons\_node.py}, \code{tello\_balloons}, started by
+  \file{real.launch.py}). Median over 0.5~s per colour, a balloon stays at its last place (``stale'' after 1~s);
+  \topic{/balloons}, \topic{/balloons/markers}, \topic{/balloons/image}, \topic{/balloons/camera\_info}; the static
+  TF \topic{map}$\to$\topic{ext\_camera\_optical} from \file{config/ext\_camera.yaml}, so both cameras are in one
+  TF tree. The calibration is read once, at start. The Logitech was re-located on November 20 after it moved
+  (RMS 1.0~px, 20 markers).
+\item \textbf{The Logitech image in RViz, in pieces} (\file{tools/ext\_camera.py}): every 0.2~s a
+  $640\times360$ JPEG (quality 60) cut into 1200-byte UDP datagrams with a \code{"!HHH"} header, because the WSL
+  mirrored loopback drops datagrams above $\approx 1.5$~kB. New RViz displays: the Logitech image, the balloons,
+  and a TF display of \topic{map}, \topic{base\_link}, \topic{tello\_camera\_optical}, \topic{ext\_camera\_optical}.
+\item \textbf{\file{tello.bat hunt} fixed.} A ``\code{)}'' inside a \code{rem} comment closed the
+  \code{if (...) (...)} block early and the detection window never started; now a \code{goto} over plain lines.
+  It runs the colour detection with \code{--diameter 0.20} and launches ROS with \code{min\_wall:=0.4}.
+\item \textbf{Flight band} \code{z\_max} 2.00 $\to$ 2.15~m (\file{config/flight\_zone\_band.yaml}); the takeoff now
+  climbs to 1.92~m.
+\item \textbf{Wall guard argument} \code{min\_wall} in \file{real.launch.py} (driver parameter
+  \code{min\_wall\_distance}, default 0.7~m; 0.4~m for the hunt).
+\item \textbf{Code cleanup with ruff.} \file{ruff.toml} (rules E, W, F, I, B007, line length 140); imports sorted,
+  unused imports, variables and loop variables removed, \code{ruff check .} passes. The last French messages
+  (\file{tools/calibrate\_camera.py}, \file{tools/zone\_view.py}) are now in English.
+\end{enumerate}
+
+New open points found while documenting this code are listed in the review box of Chapter~\ref{ch:balloons}; the
+most important are the depth-from-size sensitivity of the balloon position, the patrol band defined in map $y$
+rather than along the new heading, \code{z\_reach} larger than the contact distance, and searches that turn back
+towards the takeoff heading.
+
 \section{Priority 1: still open}
 
 \begin{enumerate}[leftmargin=*]
@@ -96,13 +138,15 @@ Stale docstrings and comments (\file{flight\_zone\_3d.yaml} ``not used yet'', \f
 \section{Versions of this book}
 
 \begin{center}
-\begin{tabular}{@{}lll@{}}
+\begin{tabular}{@{}llp{9.6cm}@{}}
 \toprule
 Version & Date & Code \\
 \midrule
 1.0 & November 18, 2026 & \code{aab4639}: first complete documentation, review collected, no code change \\
 1.1 & November 18, 2026 & 3D zone split, zone-file and NaN guards, EKF measurement replay \\
 1.2 & November 18, 2026 & \code{5dfd3bc}: Section~\ref{sec:pnp-steps}, PnP step by step with worked examples \\
+1.3 & November 19, 2026 & \code{63ef2ae}: package restructure, camera failsafe \\
+1.4 & November 30, 2026 & balloon hunt, external camera in TF, code cleanup (Section~\ref{sec:v14}) \\
 \bottomrule
 \end{tabular}
 \end{center}

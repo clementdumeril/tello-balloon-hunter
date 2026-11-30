@@ -72,7 +72,8 @@ def checkerboard_page(cols=10, rows=7, square_mm=25):
             if (r + c) % 2 == 0:
                 dr.rectangle((x0 + c * sq, y0 + r * sq, x0 + (c + 1) * sq - 1, y0 + (r + 1) * sq - 1), fill=0)
     dr.text((W // 2, y0 + rows * sq + round(6 * MM)),
-            f"Calibration checkerboard · {cols}×{rows} squares of {square_mm} mm · {cols - 1}×{rows - 1} inner corners · print at 100 %, glue on cardboard (flat!)",
+            f"Calibration checkerboard · {cols}×{rows} squares of {square_mm} mm · {cols - 1}×{rows - 1} inner corners · "
+            "print at 100 %, glue on cardboard (flat!)",
             fill=0, font=font(round(4 * MM)), anchor="mt")
     return page.convert("1")
 

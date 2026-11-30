@@ -147,8 +147,8 @@ Declares the parameters and opens the log files. In order:
 \code{flight\_zone\_file}; else the driver's, via \code{driver\_zone\_file()}; else
 \file{\$TELLO\_REPO/config/flight\_zone\_band.yaml} (or \file{flight\_zone.yaml} when \code{band:=false}). It is
 loaded with \code{zone.load\_zone()} (rectangle, margin, free-space grid). In band mode a missing zone is fatal;
-the band $(z_{\min}, z_{\max}) = (1.70, 2.00)$ is read from it and the abort limits become the band
-$\pm 0.3$\,m, i.e.\ $[1.40, 2.30]$\,m.
+the band $(z_{\min}, z_{\max}) = (1.70, 2.15)$ is read from it (2.00 until November 19) and the abort limits
+become the band $\pm 0.3$\,m, i.e.\ $[1.40, 2.45]$\,m.
 \item \code{min\_battery}: 50\,\% for the identification (\code{PREFIX == "step"}), 30\,\% for subclasses
 (``at 32\,\% the Tello only climbed to 1.28\,m'').
 \item Output folder \file{\textasciitilde/tello\_ws/sessions/step\_YYYYmmdd\_HHMMSS} (\code{stepval\_\dots}
@@ -318,7 +318,8 @@ itself).
 per-coordinate \emph{median} of the samples (robust to a wrong pose).
 \item \textbf{Move to the centre} (\code{MOVE\_TO\_ZONE\_CENTRE}): the target is the middle of the zone rectangle,
 $((x_{\min}+x_{\max})/2, (y_{\min}+y_{\max})/2) = (0.04, 1.56)$\,m for the band zone, at the middle of the band
-(1.85\,m), via \code{recentre(timeout=12)}. Then $p_0$ becomes the reached pose (with $z_0 = 1.85$).
+(1.925\,m since the band ends at 2.15\,m; 1.85\,m before), via \code{recentre(timeout=12)}. Then $p_0$ becomes the
+reached pose (with $z_0$ = the band middle).
 \item Height check: $p_0$ inside the abort limits (band mode), or 0.3\,m inside them otherwise.
 \end{enumerate}
 

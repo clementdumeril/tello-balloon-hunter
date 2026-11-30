@@ -5,7 +5,7 @@ right-drag = pan, wheel = zoom).
     python tools/zone_view.py <room_map.obj> [--zone config/flight_zone_3d.yaml] [--out zone_view.html]
 
 Shows the scan (coloured by height), the markers with their ids, the proposed zone (green boxes) and the zone the
-driver uses today (flight_zone_band.yaml, grey wireframe).
+driver uses today (flight_zone_band.yaml, yellow wireframe as in RViz).
 """
 import argparse
 import base64
@@ -22,8 +22,8 @@ from free_zone import load_obj, surface_points  # noqa: E402
 REPO = Path(__file__).resolve().parent.parent
 
 PAGE = r"""<!doctype html>
-<html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Zone de vol 3D</title>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>3D flight zone</title>
 <style>
 :root{--bg:#f4f4f2;--fg:#1d1d1b;--panel:rgba(255,255,255,.92);--muted:#666}
 @media (prefers-color-scheme: dark){:root{--bg:#141414;--fg:#eee;--panel:rgba(30,30,30,.92);--muted:#aaa}}
@@ -33,13 +33,13 @@ html,body{margin:0;height:100%;background:var(--bg);color:var(--fg);font:14px sy
 #p h1{font-size:15px;margin:0 0 6px}#p p{margin:4px 0;color:var(--muted)}label{display:block;margin:3px 0;cursor:pointer}
 .sw{display:inline-block;width:12px;height:12px;border-radius:3px;vertical-align:-1px;margin-right:6px}
 </style></head><body><canvas id="c"></canvas>
-<div id="p"><h1>Zone de vol proposée</h1>
-<p>Glisser = tourner, clic droit = déplacer, molette = zoom.</p>
+<div id="p"><h1>Proposed flight zone</h1>
+<p>Drag = rotate, right-drag = pan, wheel = zoom.</p>
 <div id="boxes"></div>
-<label><input type="checkbox" id="old" checked><span class="sw" style="background:#e6b800"></span>zone actuelle (driver, jaune comme dans RViz)</label>
-<label><span class="sw" style="background:#d9480f"></span>trajet de patrouille (tello_patrol)</label>
-<label><input type="checkbox" id="ceil"><span class="sw" style="background:#bbb"></span>plafond</label>
-<label><input type="checkbox" id="scan" checked><span class="sw" style="background:linear-gradient(90deg,#2b6cb0,#e53e3e)"></span>scan (couleur = hauteur)</label>
+<label><input type="checkbox" id="old" checked><span class="sw" style="background:#e6b800"></span>current zone (driver, yellow as in RViz)</label>
+<label><span class="sw" style="background:#d9480f"></span>patrol path (tello_patrol)</label>
+<label><input type="checkbox" id="ceil"><span class="sw" style="background:#bbb"></span>ceiling</label>
+<label><input type="checkbox" id="scan" checked><span class="sw" style="background:linear-gradient(90deg,#2b6cb0,#e53e3e)"></span>scan (colour = height)</label>
 <p id="info"></p></div>
 <script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"}}</script>
 <script type="module">
@@ -93,7 +93,7 @@ D.boxes.forEach((b, i) => { const g = box(b, greens[i % 4], 0.28, true);
 const old = D.old ? box(D.old, 0xe6b800, 0, false) : null;  // same colours as RViz: yellow = driver zone
 if (D.path) { const g = new THREE.BufferGeometry().setFromPoints(D.path.map(p => new THREE.Vector3(p[0], p[1], p[2])));
   scene.add(new THREE.Line(g, new THREE.LineBasicMaterial({color: 0xd9480f})));
-  const l = label('patrouille', 0.12, '#d9480f'); l.position.set(D.path[0][0], D.path[0][1], D.path[0][2] + 0.1); scene.add(l); }
+  const l = label('patrol', 0.12, '#d9480f'); l.position.set(D.path[0][0], D.path[0][1], D.path[0][2] + 0.1); scene.add(l); }
 document.getElementById('old').onchange = e => { if (old) old.visible = e.target.checked; };
 document.getElementById('ceil').onchange = e => ceil.visible = e.target.checked;
 document.getElementById('scan').onchange = e => scan.visible = e.target.checked;
@@ -130,9 +130,9 @@ def main():
         o = yaml.safe_load(open(a.old))
         old = {"x": [o["x_min"], o["x_max"]], "y": [o["y_min"], o["y_max"]], "z": [o["z_min"], o["z_max"]]}
     vol = sum((b["x"][1] - b["x"][0]) * (b["y"][1] - b["y"][0]) * (b["z"][1] - b["z"][0]) for b in zone["boxes"])
-    info = f"{len(P)} points de scan, volume proposé {vol:.2f} m³"
+    info = f"{len(P)} scan points, proposed volume {vol:.2f} m³"
     if old:
-        info += f" (zone actuelle {(old['x'][1]-old['x'][0])*(old['y'][1]-old['y'][0])*(old['z'][1]-old['z'][0]):.2f} m³)"
+        info += f" (current zone {(old['x'][1]-old['x'][0])*(old['y'][1]-old['y'][0])*(old['z'][1]-old['z'][0]):.2f} m³)"
     data = {"pts": base64.b64encode(q.tobytes()).decode(), "ceil_cut": a.ceil_cut,
             "markers": [{"id": m["id"], "x": m["x"], "y": m["y"], "z": m["z"], "yaw": m["yaw_deg"], "q": m["q"]}
                         for m in mk["markers"]],

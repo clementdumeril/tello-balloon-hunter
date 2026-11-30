@@ -60,8 +60,8 @@ class CommandFilter:
     def on_pose(self, x, y, z, yaw, sigma_xy, sigma_z):
         # the estimate jumped (markers back after dead reckoning, filter restart) or is uncertain: a hold target
         # taken from the old estimate is meaningless (stress test seed 142: dragged the drone 63 cm to it)
-        
-        """desired pose is set to none if the pose is too different or too 
+
+        """desired pose is set to none if the pose is too different or too
         uncertain (sigmaxy is uncertainty of position based on the ekf estimate) - NG"""
         if self.pose_xy is not None and (math.hypot(x - self.pose_xy[0], y - self.pose_xy[1]) > 0.15 or sigma_xy > 0.06):
             self.hold_target = None
@@ -244,7 +244,7 @@ class CommandFilter:
     #safety limits - NG
 
     def band_guard(self, rc, flying, climbing=False):
-        """The obstacle grid is only valid in the zone's height band (band mode 1.70-2.00 m): the pilot cannot
+        """The obstacle grid is only valid in the zone's height band (band mode 1.70-2.15 m): the pilot cannot
         take the drone more than 10 cm out of it, and 25 cm out it is pushed back (stress test seed 27 went down
         to 0.17 m, among the furniture). Only on a certain EKF height (uncertain again after the takeoff jump: a
         wrong one pushed the drone to 2.6 m in the sim); markers not required (blind descents went below 1.2 m)."""
@@ -348,15 +348,19 @@ class CommandFilter:
             pred = pos + vel * 1.0
             w = wx if name == "x" else wy
             if pos > hi:
-                w = min(w, -0.25); hit.append(f"{name}>{hi:.2f}")
+                w = min(w, -0.25)
+                hit.append(f"{name}>{hi:.2f}")
             elif pred > hi - m:
-                w = min(w, -0.15); hit.append(f"{name}->{hi:.2f}")
+                w = min(w, -0.15)
+                hit.append(f"{name}->{hi:.2f}")
             else:
                 w = min(w, (hi - m - pred) * 1.0)
             if pos < lo:
-                w = max(w, 0.25); hit.append(f"{name}<{lo:.2f}")
+                w = max(w, 0.25)
+                hit.append(f"{name}<{lo:.2f}")
             elif pred < lo + m:
-                w = max(w, 0.15); hit.append(f"{name}->{lo:.2f}")
+                w = max(w, 0.15)
+                hit.append(f"{name}->{lo:.2f}")
             else:
                 w = max(w, (lo + m - pred) * 1.0)
             if name == "x":

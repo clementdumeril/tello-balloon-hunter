@@ -18,7 +18,9 @@ This chapter documents every mission file, function by function:
         marker, turning to find markers, the set-point controller \code{goto}), and \code{GotoMarkers}
         (\code{tello\_goto 49 35}), a thin subclass of it;
   \item \file{missions/patrol.py}: laps around the zone, ``type a marker number'', lap statistics;
-  \item \file{missions/strike.py}: fast planned legs and strike / retreat, the only user of \file{missions/trajectory.py};
+  \item \file{missions/strike.py}: fast planned legs and strike / retreat, the base of the hunt;
+  \item \file{missions/hunt.py}: the balloon hunt, a subclass of \code{Strike}, documented with the external camera
+        in Chapter~\ref{ch:balloons};
   \item \file{core/home.py} and \file{core/teleop.py}: the takeoff pad and the keyboard teleop.
 \end{itemize}
 
@@ -33,7 +35,7 @@ goal, (3) turn that error into a body-frame velocity request. Everything else in
 that loop: choosing goals that are safe, deciding what to do when the markers are lost, logging, and listening to
 the keyboard. Two very different ``step (3)'' laws coexist in the code: a \emph{reactive set-point controller}
 (\code{MarkerTour.goto}, used by the tour, \code{tello\_goto} and the patrol) and a \emph{planned trajectory with
-model feedforward} (\code{Strike.track}, used only by \code{tello\_strike}).
+model feedforward} (\code{Strike.track}, used by \code{tello\_strike} and \code{tello\_hunt}).
 \end{intuition}
 
 % =====================================================================================================
@@ -63,13 +65,14 @@ Class & File & Parent \\
 \code{Patrol} & \file{missions/patrol.py} & \code{MarkerTour} \\
 \code{PatrolNode} & \file{missions/patrol.py} & \code{Patrol} \\
 \code{Strike} & \file{missions/strike.py} & \code{Mission} (\emph{not} \code{MarkerTour}) \\
+\code{Hunt} & \file{missions/hunt.py} & \code{Strike} (Chapter~\ref{ch:balloons}) \\
 \code{Teleop} & \file{core/teleop.py} & \code{rclpy.node.Node} (standalone) \\
 \bottomrule
 \end{tabular}
 \end{center}
 
 The executables are declared in \file{src/tello\_driver/setup.py}:
-\code{tello\_marker\_tour}, \code{tello\_goto}, \code{tello\_patrol}, \code{tello\_strike} and
+\code{tello\_marker\_tour}, \code{tello\_goto}, \code{tello\_patrol}, \code{tello\_strike}, \code{tello\_hunt} and
 \code{tello\_teleop}. Each \code{main()} calls
 \code{run(cls)} from \file{missions/base.py} (except the teleop, which has its own loop).
 
@@ -733,15 +736,18 @@ Parameters: \code{mode} (\code{"patrol,strike"}, comma list), \code{targets} (\c
 0.35~s, \code{strike\_distance} 0.9~m, \code{retreat\_distance} 1.6~m, \code{height} (0 = middle of the band, or
 2.0~m), \code{strike\_lost\_timeout} 15~s. Height limits \code{z\_lim} = the band, or $(1.2, 2.1)$. It sets
 \code{box = 99} (no box around the start: no \code{fence} attribute, so \code{safety} uses the obstacle grid and
-this huge box), and opens \file{tracking.csv}.
+this huge box), and opens \file{tracking.csv}. \code{K\_body} is \code{None}: one mean gain for both axes. A
+subclass may set it to $(K_X, K_Y)$ for a per-axis feedforward (the hunt does, Section~\ref{sec:hunt}).
 
 \subsection{The tracking controller}
 
-\func{track}{(traj, yaw\_t, phase, settle=2.0, tol=0.12) -> dict or None}
+\func{track}{(traj, yaw\_t, phase, settle=2.0, tol=0.12, stop=None) -> dict or None}
 First \code{check(traj, zone, clearance, z\_lim)}; if refused, print the reason and return \code{None} (the move
 is skipped). Then a 20~Hz loop:
 
 \begin{itemize}[nosep]
+  \item \emph{Early stop}: if a \code{stop} function is given and returns True, the loop ends at once (the hunt
+        cuts a patrol leg when the red balloon becomes ready).
   \item \emph{Frozen reference}: if the pose is older than 0.6~s, add $1/\text{RATE}$ to \code{frozen} and hover.
         The trajectory time is $t = t_{\text{now}} - t_0 - t_{\text{frozen}}$: the reference waits for the
         drone instead of running away.
@@ -755,11 +761,13 @@ is skipped). Then a 20~Hz loop:
   \item Vertical and yaw:
         $u_z = \operatorname{clip}(v_{\text{ff},z} + k_z e_z, \pm 0.4)$,
         $\omega = \operatorname{clip}(k_\psi \operatorname{wrap}(\psi_t - \psi), \pm 0.8)$.
+  \item With \code{K\_body} set, the feedforward is instead divided per body axis (rotated into the body frame,
+        divided by $K_X$ and $K_Y$, rotated back); the feedback terms are unchanged.
   \item Body frame: $u_x = \cos\psi\,u^w_x + \sin\psi\,u^w_y$, $u_y = -\sin\psi\,u^w_x + \cos\psi\,u^w_y$.
   \item Log a row of \file{tracking.csv}; done when $t > T$ and ($e < \text{tol}$ or $t > T + \text{settle}$).
 \end{itemize}
 The loop's own timeout is $T + \text{settle} + 20$~s. Returns $T$, the RMS and max horizontal tracking error,
-the distance $d$, and the elapsed time.
+the distance $d$, the elapsed time, and \code{frozen}, the time the reference waited for the pose (``blind'').
 
 \begin{lstlisting}
 pd, vd, _ = traj.at(t)
@@ -782,7 +790,8 @@ correct model errors and disturbances: $k_p = 0.8$~s$^{-1}$ on the position erro
 \emph{not} shifted: the EKF pose is already delay-compensated), and a slow integral $k_i = 0.3$~s$^{-2}$ capped at
 0.15~m/s for the drift (this mission does not use \topic{/ekf/drift}). Note that the feedback term is not divided
 by $K$ and that a single mean $K$ is used for both body axes, unlike \code{goto} which divides by $K_X$ and $K_Y$
-separately.
+separately (since November 19 a subclass can choose per-axis gains with \code{K\_body}; \code{tello\_strike}
+itself still uses the mean).
 
 \begin{keypoint}
 Compare the two controllers. \code{goto}: reference = a fixed point; command $\propto$ error, saturated; no
@@ -794,7 +803,8 @@ robust \emph{arrival} without any timing.
 
 \func{turn\_to}{(yaw\_t, timeout=6.0) -> None}
 Turn in place with $\omega = \operatorname{clip}(1.2 e_\psi, \pm 0.9)$, blind, using the EKF yaw if fresh
-($<0.6$~s) else the IMU-based \code{yaw\_estimate}; done within $6^\circ$.
+($<0.6$~s) else the IMU-based \code{yaw\_estimate}; done within $6^\circ$. No height control: the hunt overrides it
+with a slower turn that holds the height (Chapter~\ref{ch:balloons}).
 
 \func{qkw}{() -> dict}
 \code{\{"u\_max", "tau", "K"\}}, the keyword arguments passed to every \code{Quintic}.
@@ -971,7 +981,8 @@ All items were checked in the code; line numbers refer to commit \code{aab4639}.
         $K_X = 0.66$ and $K_Y = 0.83$ (\file{missions/tour.py}:255, \file{missions/patrol.py}:201); \code{Strike.track}
         uses one mean $K = 0.745$ in the world frame and rotates afterwards (\file{missions/strike.py}:91--99), so its
         forward feedforward is 11\,\% too small and its lateral one 11\,\% too large. Rotating first and dividing
-        per axis would match the identified model.
+        per axis would match the identified model. \emph{Update v1.4:} \code{track} now does exactly that when
+        \code{K\_body} is set; \code{Hunt} sets it, \code{tello\_strike} still does not.
   \item \textbf{The planner caps strike speed at $\approx$0.66~m/s.} With \code{u\_max} 0.9 and $K = 0.745$
         (\file{missions/strike.py}:46,49; \file{missions/trajectory.py}:30--34), \code{v\_max} = 0.8 is never reached; the
         parameter is misleading. Document it or derive \code{v\_max} from \code{u\_max K}.

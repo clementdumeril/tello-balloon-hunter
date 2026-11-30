@@ -42,7 +42,8 @@ class DroneEKF:
         self.K_x = K_xy if K_x is None else K_x
         self.K_y = K_xy if K_y is None else K_y
         self.L_u, self.L_v = L_u, L_v #L_u = models the command delay, L_v = models the video + detection delay (total delay = 0.5 s) - NG
-        self.qa, self.qw, self.qd = accel_noise, yaw_rate_noise, drift_noise #noise values are being set, but from a flight on 11/11. need to rerun for validity - NG
+        # noise values identified from the Nov 11 flight; to re-identify on a newer flight - NG
+        self.qa, self.qw, self.qd = accel_noise, yaw_rate_noise, drift_noise
         self.s = np.zeros(NX) #state vector: x, y, z, vx, vy, vz, yaw, b, dx, dy - NG
         self.P = np.diag([1e3] * 3 + [1.0] * 3 + [10.0, 10.0] + [0.1 ** 2] * 2) #covariance matrix: uncertainty of state - NG
         self.t = None
@@ -75,8 +76,8 @@ class DroneEKF:
             self.inputs.popleft()
 
     def _step(self, s, P, u, dt):
-        #unpacks state vector + calcs cos/sin- NG 
-        x, y, z, vx, vy, vz, yaw, b, dx, dy = s 
+        #unpacks state vector + calcs cos/sin- NG
+        x, y, z, vx, vy, vz, yaw, b, dx, dy = s
         c, sn = math.cos(yaw), math.sin(yaw)
         bx, by = self.K_x * u[0], self.K_y * u[1]   # body velocity the command leads to
         #commands in horizontal plane - NG
@@ -148,7 +149,8 @@ class DroneEKF:
         for i in angle_rows:
             y[i] = wrap(y[i])
         S = H @ P @ H.T + R
-        K = P @ H.T @ np.linalg.inv(S) #kalman gain, decides how strongly ekf should trust sensor data compared to its current estimate based on uncertainties. - NG
+        # Kalman gain: how much the EKF trusts the measurement compared to its prediction, from both uncertainties - NG
+        K = P @ H.T @ np.linalg.inv(S)
         s = s + K @ y
         s[IYAW] = wrap(s[IYAW])
         P = (np.eye(NX) - K @ H) @ P
@@ -165,9 +167,9 @@ class DroneEKF:
         self._takeoff()
 
     def _takeoff(self):
-        # we are now moving, dynamics/estimates (of the vertical height) can be off because first vertical lift isnt modeled from rc commands - NG
+        # now moving: the height estimate can be off, the first vertical lift is not modelled from the rc commands - NG
         self.P[IZ, IZ] = max(self.P[IZ, IZ], 1.0)
-        self.P[IVZ, IVZ] = max(self.P[IVZ, IVZ], 1.0) 
+        self.P[IVZ, IVZ] = max(self.P[IVZ, IVZ], 1.0)
 
     def init_at(self, t, x, y, z, yaw, sigma_p=0.25, sigma_yaw=math.radians(15)):
         """Start from a known spot (the takeoff pad) before any marker is seen. A wrong spot (drone not on the

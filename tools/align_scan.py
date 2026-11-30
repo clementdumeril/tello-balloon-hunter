@@ -147,7 +147,8 @@ def main():
             loo = float("nan")
         flag = "" if i in inl else "   <- outlier (moved since the scan, or wrong in the map?)"
         print(f"{i:3d} {res * 100:8.1f} cm {loo * 100:12.1f} cm {sides[i] * s * 100:12.1f} cm{flag}")
-    print(f"\nmean residual {np.mean([np.linalg.norm((s * (R @ scan_c[i].T)).T + t - markers[i].corners_map(), axis=1).mean() for i in inl]) * 100:.1f} cm, "
+    mean_res = np.mean([np.linalg.norm((s * (R @ scan_c[i].T)).T + t - markers[i].corners_map(), axis=1).mean() for i in inl])
+    print(f"\nmean residual {mean_res * 100:.1f} cm, "
           f"leave-one-out median {np.median(loo_all) * 100 if loo_all else float('nan'):.1f} cm")
     out = Path(a.out) if a.out else Path(a.obj).parent / "alignment.npz"
     np.savez(out, s=s, R=R, t=t, ids=np.array(inl))

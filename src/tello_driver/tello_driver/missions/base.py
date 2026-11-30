@@ -80,7 +80,7 @@ class Mission(Node):
         # no marker for that long (searching all the time) -> land; shorter losses: the drone stays up and searches
         self.lost_max = p("lost_timeout", 15.0).value
         self.failed_segments = []
-        # band mode: fly only in a thin height band (config/flight_zone_band.yaml, z 1.70-2.00 m): above all the
+        # band mode: fly only in a thin height band (config/flight_zone_band.yaml, z 1.70-2.15 m): above all the
         # furniture (bigger free zone), markers of every row in view, far from the ceiling
         self.band = bool(p("band", self.BAND_DEFAULT).value)
         zf = p("flight_zone_file", "").value

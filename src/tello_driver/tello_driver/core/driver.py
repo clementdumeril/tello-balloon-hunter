@@ -27,10 +27,10 @@ from sensor_msgs.msg import CameraInfo, Image
 from std_msgs.msg import Float32, String
 from std_srvs.srv import Trigger
 
-from tello_driver.sim.fake_tello import FakeTello
 from tello_driver.core import model as M
 from tello_driver.core.safety import CommandFilter
 from tello_driver.core.zone import load_zone
+from tello_driver.sim.fake_tello import FakeTello
 
 
 # ---------------------------------------------------------------- camera info
@@ -154,6 +154,7 @@ class TelloDriver(Node):
         else:
             self.wait_for_tello_network(p("network_timeout", 30.0).value)
             import logging
+
             from djitellopy import Tello
             Tello.LOGGER.setLevel(logging.WARNING)  # no 'rc 0 0 0 0' line 20 times per second
             self.tello = Tello()

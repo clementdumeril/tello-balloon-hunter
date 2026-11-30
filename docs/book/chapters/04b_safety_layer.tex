@@ -126,7 +126,8 @@ aborted the test too early, hence ``once reached'' & \code{z\_min}, \code{z\_max
 For a test on a clean, fixed setup one can relax the layer, never remove it: the guards cost nothing while they do
 not trigger. The two that \emph{do} change a nominal flight are the position hold (it replaces a zero command by a
 hold) and the wall guard (it slows the last 15~cm before a marker). A strike that must touch a balloon close to a
-wall therefore runs with a smaller \code{min\_wall\_distance}, not without the guard.
+wall therefore runs with a smaller \code{min\_wall\_distance}, not without the guard: \code{tello.bat hunt} sets
+\code{min\_wall:=0.4} instead of 0.7 (Chapter~\ref{ch:balloons}).
 \end{keypoint}
 
 % =====================================================================================================

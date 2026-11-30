@@ -41,7 +41,8 @@ that are at least a margin away from every scanned surface.
 \end{intuition}
 
 About the bed: the zone tools only look at surfaces \emph{inside the flight height band} (plus a slack). In band
-mode the drone flies between 1.70 and 2.00~m and obstacles are counted between 1.50 and 2.20~m; the bed, the desk
+mode the drone flies between 1.70 and 2.15~m (2.00~m until November 19, raised for the hunt's patrol at 2.08~m)
+and obstacles are counted between 1.50 and 2.20~m; the bed, the desk
 and anything lower than 1.50~m is \emph{deliberately ignored}: the drone flies over it. The scan is what makes the
 tall furniture (the wardrobe along the east wall, top at 1.88~m) and the walls visible at that height.
 
@@ -543,9 +544,13 @@ The band zone was made with \code{--z 1.7 2.0 --margin 0.25} (the YAML header re
 2.20 m'' and margin 0.25; commit of Nov~13: margin $= 0.10$ drone half-size $+ 0.07$ pose error $+$ reserve):
 \begin{lstlisting}[language={}]
 x_min: -0.86    x_max: 0.94    y_min: 0.36    y_max: 2.76     # 1.80 x 2.40 m
-z_min: 1.70     z_max: 2.00    margin: 0.25
+z_min: 1.70     z_max: 2.15    margin: 0.25          # z_max was 2.00 until Nov 19
 grid_file: flight_zone_band_grid.npz
 \end{lstlisting}
+On November 19 \code{z\_max} was raised by hand from 2.00 to 2.15~m so that the hunt can patrol at 2.08~m, the
+height of marker 35 (Chapter~\ref{ch:balloons}). The grid is unchanged: it was computed for obstacles between 1.50
+and 2.20~m, so the new band still lies inside the slab it is valid for, but the 10~cm tolerance of the band guard
+above 2.15~m now reaches 2.25~m, 5~cm above that slab.
 In the grid, the area with $c' \geq 0.25$~m is 4.56~m$^2$ (the rectangle is 4.32~m$^2$: the driver may use a bit
 more than the rectangle), and the largest clearance is 1.20~m (the room centre). The older full-band file
 \file{config/flight\_zone.yaml} (1.4--2.4~m, margin 0.35) gives only $1.05 \times 2.20$~m: the taller band meets
@@ -698,12 +703,15 @@ resolves the zone, takeoff height and calibration and returns the nodes:
 Node (package / executable) & Parameters \\
 \midrule
 \code{tello\_driver/tello\_driver} & \code{mock} (bool), \code{camera\_info\_file}, \code{mock\_markers\_file} = markers,
-  \code{takeoff\_height} = climb, \code{max\_height}, \code{flight\_zone\_file} = zone \\
+  \code{takeoff\_height} = climb, \code{max\_height}, \code{flight\_zone\_file} = zone,
+  \code{min\_wall\_distance} = \code{min\_wall} \\
 \code{aruco\_localization/marker\_map\_publisher} & \code{markers\_file}, \code{room\_mesh}, \code{flight\_zone\_file} \\
 \code{tello\_driver/tello\_ekf} & none (defaults; reads \file{home.yaml} itself) \\
 \code{aruco\_localization/aruco\_localizer} & \code{markers\_file}, \code{child\_frame = base\_link\_aruco} (the EKF owns
   \topic{base\_link}), \code{debug\_every\_n = 3}, \code{debug\_scale = 0.5} \\
 \code{tello\_driver/session\_recorder} & if \code{record:=true} \\
+\code{tello\_driver/tello\_balloons} & if \code{balloons:=true} (default); no parameters: UDP 9870/9871 from
+  \file{tools/ext\_camera.py detect}, \file{config/ext\_camera.yaml} (Chapter~\ref{ch:balloons}) \\
 \code{rviz2} & if \code{rviz:=true}; \code{-d} a copy of \file{real.rviz} centred on the markers; output to log \\
 \bottomrule
 \end{tabularx}
@@ -721,7 +729,7 @@ exists.
 
 \func{takeoff\_height}{(markers\_file, arg, band\_zone="") -> float}
 A number is used as is. With \code{auto} in band mode: the middle of the zone's height range (band file:
-$(1.70+2.00)/2 = 1.85$~m; 3D file: the min floor and max top of the boxes, $(1.55+2.30)/2 \to 1.92$~m). Otherwise
+$(1.70+2.15)/2 \to 1.92$~m, 1.85~m before November 19; 3D file: the min floor and max top of the boxes, $(1.55+2.30)/2 \to 1.92$~m). Otherwise
 from the markers: median marker height $- 0.3$~m, clipped to $[1.0, 2.0]$ (today $2.224 - 0.3 = 1.92$~m); 0.0
 if the map cannot be read.
 
@@ -742,11 +750,14 @@ Argument & Default & Meaning \\
 \midrule
 \code{mock} & false & fake drone \\
 \code{rviz} & true & start RViz \\
+\code{balloons} & true & \code{tello\_balloons}: external-camera balloons $\to$ \topic{/balloons} + RViz \\
 \code{record} & true & \code{session\_recorder} into \file{\textasciitilde/tello\_ws/sessions} \\
 \code{markers} & \file{REPO/config/markers.yaml} & marker map \\
 \code{band} & true & band mode: zone \file{flight\_zone\_band.yaml}, climb to its middle \\
 \code{flight\_zone} & auto & \code{auto} / \code{3d} / \code{none} / a path \\
 \code{room\_mesh} & auto & scan OBJ in \topic{map} \\
+\code{min\_wall} & 0.7 & wall guard [m]: no forward motion when a marker in view is closer; \code{tello.bat hunt}
+  passes 0.4 (the cage may come 30~cm from the 49 wall) \\
 \code{max\_height} & 2.6 & ceiling guard [m] \\
 \code{takeoff\_height} & auto & climb after takeoff [m]; 0 = none \\
 \code{camera\_info\_file} & auto & \file{REPO/config/tello\_camera.yaml} if present \\
@@ -756,39 +767,48 @@ Argument & Default & Meaning \\
 
 \subsection{Entry points (\texorpdfstring{\file{src/tello\_driver/setup.py}}{setup.py})}
 \code{setup.py} installs the package, the launch files and every file of \file{config/} (\file{real.rviz},
-\file{fastdds\_local.xml}) into the share directory, and declares ten console scripts, i.e.\ the
-\code{ros2 run tello\_driver <name>} commands:
+\file{fastdds\_local.xml}) into the share directory, and declares twelve console scripts, i.e.\ the
+\code{ros2 run tello\_driver <name>} commands (modules under \code{tello\_driver.}):
 
 \begin{center}\small
 \begin{tabular}{@{}ll@{}}
 \toprule
 \code{ros2 run tello\_driver \dots} & Module \\
 \midrule
-\code{tello\_driver} & \code{driver:main} \\
-\code{tello\_teleop} & \code{teleop:main} \\
-\code{tello\_step\_test} / \code{tello\_step\_fit} & \code{step\_test:main} / \code{step\_fit:main} \\
-\code{tello\_marker\_tour} & \code{marker\_tour:main} \\
-\code{tello\_goto} & \code{goto\_markers:main} (e.g.\ \code{tello\_goto 49 35}) \\
-\code{tello\_ekf} & \code{ekf\_node:main} \\
-\code{tello\_strike} & \code{strike:main} \\
-\code{tello\_patrol} & \code{patrol:main} \\
-\code{session\_recorder} & \code{session\_recorder:main} \\
+\code{tello\_driver} & \code{core.driver:main} \\
+\code{tello\_ekf} & \code{core.ekf\_node:main} \\
+\code{session\_recorder} & \code{core.session\_recorder:main} \\
+\code{tello\_teleop} & \code{core.teleop:main} \\
+\code{tello\_balloons} & \code{core.balloons\_node:main} \\
+\code{tello\_marker\_tour} & \code{missions.tour:main} \\
+\code{tello\_goto} & \code{missions.tour:goto\_main} (e.g.\ \code{tello\_goto 49 35}) \\
+\code{tello\_patrol} & \code{missions.patrol:main} \\
+\code{tello\_strike} & \code{missions.strike:main} \\
+\code{tello\_hunt} & \code{missions.hunt:main} \\
+\code{tello\_step\_test} & \code{identification.step\_test:main} \\
+\code{tello\_step\_fit} & \code{identification.step\_fit:main} \\
 \bottomrule
 \end{tabular}
 \end{center}
 
 \subsection{\texorpdfstring{\file{tello.bat}}{tello.bat} and \texorpdfstring{\file{scripts/wsl/}}{scripts/wsl}}
 
-\textbf{\file{tello.bat}} (double-click on Windows; \code{tello.bat mock} for the fake drone):
+\textbf{\file{tello.bat}} (double-click on Windows; \code{tello.bat mock} for the fake drone; \code{tello.bat hunt}
+for the balloon hunt):
 \begin{enumerate}[nosep]
+\item Hunt only: opens a Windows window ``Balloons - Logitech camera'' in the repository running
+  \code{python tools\textbackslash ext\_camera.py detect --method colour --diameter 0.20} (Esc in it stops the
+  detection), and sets \code{LAUNCH\_ARGS=min\_wall:=0.4}. This step is a \code{goto} over plain lines, not an
+  \code{if (...) ( ... )} block: on November 19 a ``\code{)}'' inside a \code{rem} comment in such a block closed
+  it early and the camera window never started (Chapter~\ref{ch:balloons}).
 \item Wi-Fi (skipped for \code{mock}): connects the USB dongle interface \code{Wi-Fi 2} to SSID
   \code{TELLO-5F897A} with \code{netsh wlan connect}, checking \code{netsh wlan show interfaces} every 3~s, at most 20
   tries (60~s), then a troubleshooting message. The built-in card stays on the internet.
 \item ROS: a new window runs, in WSL, \code{source /opt/ros/jazzy/setup.bash}, the workspace, \file{ros\_env.sh},
-  then \code{ros2 launch tello\_driver real.launch.py [mock:=true]}; the window title reminds that Ctrl+C there lands
-  and stops everything.
+  then \code{ros2 launch tello\_driver real.launch.py} with \code{mock:=true} or \code{min\_wall:=0.4} (hunt); the
+  window title reminds that Ctrl+C there lands and stops everything.
 \item After 8~s, a second WSL window with the same environment, in the repository, printing the usual commands
-  (teleop, \code{tello\_goto 49 35}, \code{flight\_report.py --band 1.7 2.0}).
+  (teleop, \code{tello\_goto 49 35}, \code{tello\_hunt}, \code{flight\_report.py --band 1.7 2.0}).
 \end{enumerate}
 
 \textbf{\file{scripts/wsl/ros\_env.sh}} exports the same three variables as \code{LOCAL\_ROS\_ENV}, so that command-line
@@ -826,6 +846,9 @@ Display & Topic & What it shows \\
 \midrule
 Grid & --- & 0.5~m cells, 10 per side, in \topic{map}, offset under the room \\
 TF & --- & all frames with names (\topic{map}, \topic{aruco\_<id>}, \topic{base\_link}, \topic{base\_link\_aruco}, camera) \\
+TF (map, drone, both cameras) & --- & only \topic{map}, \topic{base\_link}, \topic{tello\_camera\_optical},
+  \topic{ext\_camera\_optical}, larger axes (scale 0.5): where the two cameras are and where they look \\
+Balloons (external camera) & \topic{/balloons/markers} & red / blue spheres (pale when stale) and the Logitech arrow \\
 Room (3D scan) & \topic{/room/mesh} & the textured \file{room\_map.obj} (Marker \code{MESH\_RESOURCE}, transient local) \\
 Free space & \topic{/room/free\_space} & \code{OccupancyGrid}: black = no-fly ($c < m$), alpha 0.35 \\
 Flight zone & \topic{/room/flight\_zone} & yellow = band zone the driver enforces; green = boxes of the 3D zone \\
@@ -835,6 +858,7 @@ Markers seen now & \topic{/aruco/sight\_lines} & green lines camera $\to$ marker
 Drone trajectory & \topic{/ekf/path} & EKF path, orange \\
 ArUco pose (raw) & \topic{/aruco/pose} & axes of the raw marker pose (disabled by default) \\
 Tello camera & \topic{/aruco/debug\_image} & image with detections and OK / REJECTED \\
+Logitech camera & \topic{/balloons/image} & the annotated balloon detection image ($640\times360$, $\approx 5$~Hz) \\
 \bottomrule
 \end{tabularx}
 \end{center}

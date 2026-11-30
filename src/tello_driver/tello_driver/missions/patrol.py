@@ -24,9 +24,9 @@ import time
 import numpy as np
 
 from tello_driver.core import model as M
-from tello_driver.missions.tour import MarkerTour, clip
-from tello_driver.missions.base import Abort, run, wrap
 from tello_driver.core.teleop import read_key
+from tello_driver.missions.base import Abort, run, wrap
+from tello_driver.missions.tour import MarkerTour, clip
 
 
 class Patrol(MarkerTour):

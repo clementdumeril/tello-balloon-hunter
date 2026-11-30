@@ -10,12 +10,11 @@ Then, in a second terminal:  ros2 run tello_driver tello_teleop
 import os
 from pathlib import Path
 
+from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
 from launch.actions import DeclareLaunchArgument, OpaqueFunction, SetEnvironmentVariable
 from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
-
-from ament_index_python.packages import get_package_share_directory
 
 REPO = os.environ.get("TELLO_REPO", str(Path.home() / "tello_ws/src/tello-balloon-hunter"))
 LOCAL_ROS_ENV = {"ROS_AUTOMATIC_DISCOVERY_RANGE": "LOCALHOST", "FASTDDS_BUILTIN_TRANSPORTS": "LARGE_DATA",
@@ -152,8 +151,8 @@ def generate_launch_description():
         DeclareLaunchArgument("record", default_value="true", description="save images, poses, telemetry in ~/tello_ws/sessions"),
         DeclareLaunchArgument("markers", default_value=os.path.join(REPO, "config", "markers.yaml")),
         DeclareLaunchArgument("band", default_value="true",
-                              description="band mode (default): fly in the 1.70-2.00 m band (config/flight_zone_band.yaml), "
-                                          "takeoff climbs to its middle (1.85 m); band:=false = zone 1.4-2.4 m"),
+                              description="band mode (default): fly in the 1.70-2.15 m band (config/flight_zone_band.yaml), "
+                                          "takeoff climbs to its middle (1.92 m); band:=false = zone 1.4-2.4 m"),
         DeclareLaunchArgument("flight_zone", default_value="auto",
                               description="obstacle-free zone YAML; auto = config/flight_zone.yaml (band: "
                                           "flight_zone_band.yaml); 3d = the L zone config/flight_zone_3d.yaml; none = no zone"),

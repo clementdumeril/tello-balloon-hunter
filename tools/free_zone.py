@@ -143,7 +143,8 @@ def main():
     img[occ] = (40, 40, 220)
     img[i0:i1, j0:j1][~blocked[i0:i1, j0:j1]] = (120, 220, 120)
     img = cv2.resize(img[::-1], None, fx=6, fy=6, interpolation=cv2.INTER_NEAREST)  # y up
-    cv2.putText(img, f"free zone {zx1 - zx0:.2f} x {zy1 - zy0:.2f} m (green), obstacles at {z_lo - a.z_slack:.2f}-{z_hi + a.z_slack:.2f} m (red), "
+    cv2.putText(img, f"free zone {zx1 - zx0:.2f} x {zy1 - zy0:.2f} m (green), "
+                f"obstacles at {z_lo - a.z_slack:.2f}-{z_hi + a.z_slack:.2f} m (red), "
                 f"margin {a.margin} m (orange)", (10, 25), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 0, 0), 2)
     cv2.imwrite(str(out.with_suffix(".png")), img)
 

@@ -21,8 +21,8 @@ import time
 from pathlib import Path
 
 import numpy as np
-
 from aruco_localization.marker_map import load_marker_map
+
 from tello_driver.core.zone import clearance
 from tello_driver.missions.base import RATE, Abort, Mission, run, wrap
 from tello_driver.missions.trajectory import Quintic, check

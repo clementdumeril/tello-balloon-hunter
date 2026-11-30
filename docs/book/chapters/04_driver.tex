@@ -340,18 +340,19 @@ It then calls \code{stop\_rc}, runs \code{fn}, logs any exception and releases t
 \func{srv\_takeoff}{(req, res) -> res}
 Refuses if the last telemetry battery is below 25 \% (if no telemetry was received yet the default is 100, i.e.
 accepted). Otherwise starts \code{takeoff\_and\_climb} through \code{run\_async} and answers immediately ("taking
-off, then climbing to 1.85 m").
+off, then climbing to 1.92 m").
 
 \func{takeoff\_and\_climb}{() -> None}
 Calls the SDK \code{takeoff} (the Tello rises to about 0.8 m and answers). If \code{takeoff\_height} $>0$, sets
 $$
-z_{\text{climb}} = \min\big(\text{takeoff\_height},\ h_{\max}-0.6\big) = \min(1.85,\ 2.0) = 1.85\ \text{m (band mode)},
+z_{\text{climb}} = \min\big(\text{takeoff\_height},\ h_{\max}-0.6\big) = \min(1.92,\ 2.0) = 1.92\ \text{m (band mode)},
 $$
 and the time origin of the climb. The climb itself is \emph{not} an SDK command: \code{up} was refused right after
 takeoff ("error Not joystick", Nov 9), and the barometer height \code{h} was wrong (20 cm at 80 cm). So the climb
 is done with joystick commands by \code{send\_rc}, closed-loop on the fused height. The value of
 \code{takeoff\_height} comes from the launch file (Section~\ref{sec:zone-ros}): the middle of the zone's height
-range, 1.85 m for the band zone, $(1.55+2.30)/2\approx1.92$ m for the 3D zone.
+range, $(1.70+2.15)/2 \to 1.92$ m for the band zone (1.85 m before November 19), $(1.55+2.30)/2\approx1.92$ m for
+the 3D zone.
 
 \func{climb\_rc}{(hgt, vz) -> int | None}
 The vertical rc during the climb, \code{None} when the climb is over. With a height measurement:
@@ -699,6 +700,9 @@ $$
 \text{fb} & \text{otherwise.}
 \end{cases}
 $$
+The 0.7~m is the driver parameter \code{min\_wall\_distance} (launch argument \code{min\_wall}) and the 0.15~m
+band \code{wall\_slow\_band}; \code{tello.bat hunt} launches with \code{min\_wall:=0.4}, so that the balloon hunt
+may fly with the cage 30~cm from the 49 wall (Chapter~\ref{ch:balloons}).
 It is last in the chain so it has the final word on the forward axis. It is the backup for the case where the
 pose is wrong but the camera is not.
 
@@ -755,7 +759,7 @@ grid lets the drone use any free shape.
 \textbf{File (config/)} & \textbf{Rectangle} $x\times y$ (m) & \textbf{Heights} & \textbf{Margin} & \textbf{Grid} \\
 \midrule
 \file{flight\_zone.yaml} & $[-0.26,0.79]\times[0.51,2.71]$ & 1.40--2.40 & 0.35 & \code{\_grid.npz} \\
-\file{flight\_zone\_band.yaml} & $[-0.86,0.94]\times[0.36,2.76]$ & 1.70--2.00 & 0.25 & \code{\_band\_grid.npz} \\
+\file{flight\_zone\_band.yaml} & $[-0.86,0.94]\times[0.36,2.76]$ & 1.70--2.15 & 0.25 & \code{\_band\_grid.npz} \\
 \file{flight\_zone\_3d.yaml} & union of 2 boxes & 1.55--2.30 & 0.25 & from the boxes \\
 \bottomrule
 \end{tabular}
@@ -767,8 +771,9 @@ room, runs the distance transform, finds the largest free rectangle (the "missio
 removes narrow passages so that only the main free region keeps a clearance above the margin. The \code{.npz}
 contains \code{clearance} ($99\times75$ cells, origin $(-1.56, -1.24)$, cell 0.05 m), \code{x0}, \code{y0},
 \code{cell}, \code{z\_lo}, \code{z\_hi}. The rectangle and \code{z\_min}/\code{z\_max} in the YAML are the
-\emph{allowed} band (1.70--2.00 for band mode), narrower than the heights the grid was computed for (1.50--2.20),
-so the 10 cm tolerance of \code{band\_guard} stays inside the valid range.
+\emph{allowed} band (1.70--2.15 for band mode; 1.70--2.00 until November 19, raised for the hunt's patrol at
+2.08~m), narrower than the heights the grid was computed for (1.50--2.20). With 2.00 the 10 cm tolerance of
+\code{band\_guard} stayed inside the valid range; with 2.15 it reaches 2.25~m, 5~cm above it.
 
 The third file is drawn by hand (with \file{tools/zone\_view.py}) as a union of boxes:
 \begin{lstlisting}

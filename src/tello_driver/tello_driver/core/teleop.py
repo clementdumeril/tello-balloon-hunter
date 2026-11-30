@@ -113,11 +113,14 @@ class Teleop(Node):
         elif k == " ":
             pass
         elif k == "t":
-            self.call("takeoff"); return
+            self.call("takeoff")
+            return
         elif k == "g":
-            self.call("land"); return
+            self.call("land")
+            return
         elif k == "x":
-            self.call("emergency"); return
+            self.call("emergency")
+            return
         else:
             return
         self.cmd, self.until = t, time.time() + self.hold

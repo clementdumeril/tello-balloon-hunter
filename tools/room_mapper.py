@@ -522,7 +522,8 @@ def cmd_solve(a):
     print(" id      x       y       z    yaw   tilt  views  reproj")
     for m in out:
         flag = "  <- tilted: re-stick it flat and upright" if m["tilt"] > 4 else ""
-        print(f"{m['id']:3d} {m['x']:7.3f} {m['y']:7.3f} {m['z']:7.3f} {m['yaw']:6.1f} {m['tilt']:5.1f} {m['views']:6d} {m['reproj']:6.2f}{flag}")
+        print(f"{m['id']:3d} {m['x']:7.3f} {m['y']:7.3f} {m['z']:7.3f} {m['yaw']:6.1f} {m['tilt']:5.1f} "
+              f"{m['views']:6d} {m['reproj']:6.2f}{flag}")
     if a.dry_run:
         return out
     if MARKERS.exists():
@@ -569,7 +570,8 @@ def main():
     c.add_argument("--dir", help="capture folder (default: latest)")
     c.add_argument("--origin", type=int, help="origin marker id (default: the best connected)")
     c.add_argument("--size", type=float, default=MARKER_SIZE, help="side of the black square [m] (default: marker_size in markers.yaml)")
-    c.add_argument("--origin-height", type=float, default=None, help="height of the origin marker centre above the floor [m]; overrides the floor frames")
+    c.add_argument("--origin-height", type=float, default=None,
+                   help="height of the origin marker centre above the floor [m]; overrides the floor frames")
     c.add_argument("--sizes", default="", help="per-marker sides, e.g. '1-12:0.185;40:0.19' (others: --size)")
     c.add_argument("--fit-size", default="", help="ids whose common size is unknown (e.g. an older print run '1-12'): estimated")
     c.add_argument("--stride", type=int, default=1)

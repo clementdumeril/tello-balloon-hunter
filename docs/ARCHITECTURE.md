@@ -23,9 +23,12 @@ flowchart LR
     E -- "/ekf/pose, /ekf/velocity, /ekf/drift" --> D
     E -- /ekf/pose --> P
     L -- /aruco/nearest_marker --> D
-    P[tello_goto / tello_teleop] -- /tello/cmd_vel_safe --> D
+    P[tello_hunt / tello_goto / tello_teleop] -- /tello/cmd_vel_safe --> D
     P -- "~/takeoff, ~/land" --> D
     D -- "rc commands 20 Hz" --> T
+    C[Logitech: tools/ext_camera.py detect, Windows] -- "UDP 9870 balloons, 9871 image" --> B[tello_balloons]
+    B -- /balloons --> P
+    B -- "/balloons/markers, /balloons/image, static TF map → ext_camera_optical" --> R
     E --> R[RViz]
     L --> R
     D --> S[session_recorder]
@@ -38,7 +41,8 @@ flowchart LR
 | `tello_ekf` | `core/ekf_node.py` + `core/ekf_core.py` | Drone state estimate, TF `map → base_link` |
 | `marker_map_publisher` | `aruco_localization/marker_map_publisher.py` | Static TF of the markers and the camera mount; room scan and free space for RViz |
 | `session_recorder` | `core/session_recorder.py` | Saves every flight in `~/tello_ws/sessions/<time>/` |
-| missions / teleop | `missions/tour.py` (tour + goto), `missions/patrol.py`, `missions/strike.py`, `core/teleop.py` | Velocity requests on `/tello/cmd_vel_safe`; all missions subclass `missions/base.py:Mission` |
+| `tello_balloons` | `core/balloons_node.py` | Balloons seen by the external (Logitech) camera, UDP from `tools/ext_camera.py detect` → `/balloons` (JSON, map frame), RViz spheres and image; static TF `map → ext_camera_optical` from `config/ext_camera.yaml` |
+| missions / teleop | `missions/tour.py` (tour + goto), `missions/patrol.py`, `missions/strike.py`, `missions/hunt.py`, `core/teleop.py` | Velocity requests on `/tello/cmd_vel_safe`; all missions subclass `missions/base.py:Mission` |
 
 All nodes are started by `src/tello_driver/launch/real.launch.py` (except the mission / teleop, run in a second
 terminal). `mock:=true` replaces the Tello by `sim/fake_tello.py` + `sim/fake_world.py`: a virtual camera renders the real
@@ -53,12 +57,12 @@ and the model fit, `sim/` the fake drone. Each `__init__.py` says why each of it
 
 ```
 request (mission / teleop, zero after 0.5 s without one)
- → climb after takeoff     the Tello stops at ~0.8 m: climb to 1.85 m (middle of the band) where the markers are in view
+ → climb after takeoff     the Tello stops at ~0.8 m: climb to 1.92 m (middle of the band) where the markers are in view
  → position hold           no horizontal request: hold where the drone stops; no vertical one: hold the height
  → ceiling                 never above 2.6 m (on the height predicted 1 s ahead)
- → height band             not more than 10 cm out of 1.70–2.00 m (the obstacle map is only valid there)
+ → height band             not more than 10 cm out of 1.70–2.15 m (the obstacle map is valid for 1.50–2.20 m)
  → flight zone             slow down, brake, push back before the obstacles of the room scan; blind: 0.15 m/s max
- → wall ahead              a marker closer than 0.7 m in the image: no forward motion, back off
+ → wall ahead              a marker closer than 0.7 m in the image (0.4 m with tello.bat hunt): no forward motion, back off
 → Tello (rc), and /tello/rc_sent (what was really sent: the EKF's input)
 ```
 
@@ -86,6 +90,7 @@ over furniture); the IMU heading. It starts on 3 consistent poses, or on the tak
 | `base_link` | `map` | tello_ekf (filtered drone) |
 | `base_link_aruco` | `map` | aruco_localizer (raw marker pose) |
 | `tello_camera_optical` | `base_link` | marker_map_publisher (static), 5 cm ahead of the body |
+| `ext_camera_optical` | `map` | tello_balloons (static), the fixed Logitech camera, from `config/ext_camera.yaml` |
 
 ## Missions
 
@@ -94,6 +99,7 @@ over furniture); the IMU heading. It starts on 3 consistent poses, or on the tak
 | `tello_goto 49 35` | Takeoff anywhere ≥ 1 m from the walls, turn on the spot until markers are in view, fly to the room centre; for each marker: turn to face it, go ~0.9 m in front of it (nose kept on the marker), stop 1 s, back to the centre; then back above the takeoff pad and land |
 | `tello_marker_tour` | Visit every marker of the map |
 | `tello_strike` | Fast planned legs and strike / retreat on target markers (balloon rehearsal) |
+| `tello_hunt` | The balloon hunt (start with `tello.bat hunt`): one turn to a fixed heading (-135 deg), patrol at 2.08 m by translation only; when the external camera sees the red balloon stable and reachable, dash through it, come back 0.5 m before it, land (code book, chapter "Balloons") |
 | `tello_step_test` | Identification flight (velocity doublets), then `tello_step_fit` fits the model |
 
 ENTER takes off, any key lands, Ctrl+C lands; markers lost: the drone turns to find them, lands after 12 s.
@@ -106,7 +112,8 @@ ENTER takes off, any key lands, Ctrl+C lands; markers lost: the drone turns to f
 | `config/tello_camera.yaml` | `tools/calibrate_camera.py` (checkerboard) |
 | `config/flight_zone_band.yaml` (+ grid, png) | `tools/free_zone.py` on the phone scan of the room (`tools/room_mesh_to_map.py`, `tools/align_scan.py`) |
 | `config/home.yaml` (local) | `tools/set_home.py`: the takeoff pad (marker 48), learnt from the first poses of each climb |
+| `config/ext_camera.yaml` | `tools/ext_camera.py locate`: the Logitech's intrinsics and pose in `map`, solved on the wall markers |
 
 Other tools: `tools/flight_report.py` (after a flight: markers in view, pose jumps, time in the band, hover spread,
 mission tracking error), `tools/ekf_replay.py` (replays a flight through the EKF), `tools/make_print_sheets.py`
-(printable markers, in `docs/print/`).
+(printable markers, in `docs/print/`). Code style: `ruff.toml`, `ruff check .` must pass before a push.

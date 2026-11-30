@@ -1,7 +1,8 @@
 \chapter{The system at a glance}\label{ch:overview}
 
 This book documents every Python file of the \code{tello-balloon-hunter} repository (version 1.0: commit
-\code{aab4639}; version 1.1 adds the four safety fixes listed in Appendix~\ref{app:review}). This chapter is the map: what the drone measures, which programs run,
+\code{aab4639}; version 1.1 adds the four safety fixes listed in Appendix~\ref{app:review}; version 1.4, the balloon
+hunt and the external camera, Chapter~\ref{ch:balloons}). This chapter is the map: what the drone measures, which programs run,
 what they send to each other, and in which order to read the rest of the book. Every later chapter goes down
 to the level of single functions.
 
@@ -44,8 +45,10 @@ marker is in view, an EKF predicts the motion from the commands we really sent.
 \item \textbf{Know where it is all the time} (Chapter~\ref{ch:ekf}). \code{tello\_ekf} fuses that pose (which is
   $\approx 0.5$\,s old when it arrives) with the commands really sent, the distance sensor and the IMU heading,
   and publishes a smooth, delay-compensated state \topic{/ekf/pose}, \topic{/ekf/velocity}, \topic{/ekf/drift}.
-\item \textbf{Decide where to go} (Chapter~\ref{ch:missions}). A mission (patrol, strike, marker tour, goto) or the
-  keyboard teleop computes a body-frame velocity and sends it on \topic{/tello/cmd\_vel\_safe}.
+\item \textbf{Decide where to go} (Chapter~\ref{ch:missions}). A mission (hunt, patrol, strike, marker tour, goto)
+  or the keyboard teleop computes a body-frame velocity and sends it on \topic{/tello/cmd\_vel\_safe}. For the hunt,
+  the balloons come from a second, fixed camera (a Logitech on the Windows side), located on the same wall markers:
+  \code{tello\_balloons} publishes them in \topic{map} on \topic{/balloons} (Chapter~\ref{ch:balloons}).
 \item \textbf{Fly safely} (Chapter~\ref{ch:driver}). The driver passes every request through the safety chain
   (climb, position hold, ceiling, height band, flight zone, wall ahead) and sends \code{rc} commands to the Tello.
   What was \emph{really} sent is published on \topic{/tello/rc\_sent}: that is the EKF's input.
@@ -76,7 +79,8 @@ All nodes run on one laptop, in WSL2, with discovery restricted to localhost
 \centering
 \includegraphics[angle=90,height=0.86\textheight]{figures/ros_graph.pdf}
 \caption{Nodes (boxes) and topics (arrows). Dashed: static TF and parameters; dotted: recording only.
-Everything inside the dashed frame is started by \file{real.launch.py}; the mission runs in a second terminal.}
+Everything inside the dashed frame is started by \file{real.launch.py}; the mission runs in a second terminal.
+The Logitech detection (\file{tools/ext\_camera.py}) runs on Windows and reaches \code{tello\_balloons} over UDP.}
 \end{figure}
 
 \begin{center}
@@ -105,6 +109,9 @@ Topic / service & Type & Publisher & Subscribers \\
 \topic{/room/flight\_zone} & \code{MarkerArray} & marker\_map\_publisher & RViz \\
 \topic{/tello/body\_markers} & \code{MarkerArray} & marker\_map\_publisher & RViz \\
 \topic{/tello\_driver/takeoff}, \topic{land}, \topic{emergency} & \code{Trigger} services & driver & missions, teleop \\
+\topic{/balloons} & \code{String} (JSON) & tello\_balloons & hunt \\
+\topic{/balloons/markers} & \code{MarkerArray} & tello\_balloons & RViz \\
+\topic{/balloons/image}, \topic{/balloons/camera\_info} & \code{Image} (bgr8), \code{CameraInfo} & tello\_balloons & RViz \\
 \bottomrule
 \end{longtable}
 \end{center}
@@ -114,11 +121,17 @@ Topic / service & Type & Publisher & Subscribers \\
 \begin{figure}[h]
 \centering
 \includegraphics[width=0.62\textwidth]{figures/tf_tree.pdf}
-\caption{The TF tree. \code{map} is the room: origin on the floor under marker 49, $z$ up.}
+\caption{The TF tree. \code{map} is the room: origin on the floor under marker 49, $z$ up. The fixed external
+camera hangs directly under \code{map} (Chapter~\ref{ch:balloons}).}
+\label{fig:tf-tree}
 \end{figure}
 
 Two drone frames coexist on purpose: \code{base\_link\_aruco} is the raw, jumpy, $0.5$\,s-old camera pose (useful
-to compare), while \code{base\_link} is the EKF estimate that everything else uses. The body convention is the ROS
+to compare), while \code{base\_link} is the EKF estimate that everything else uses. Since version 1.4 the
+external camera is in the same tree: \code{ext\_camera\_optical} is a static child of \code{map}, published by
+\code{tello\_balloons} from \file{config/ext\_camera.yaml}. The Tello camera is reached through the drone
+(\code{map} $\to$ \code{base\_link} $\to$ \code{tello\_camera\_optical}), the Logitech directly
+(\code{map} $\to$ \code{ext\_camera\_optical}), and RViz shows both. The body convention is the ROS
 one ($x$ forward, $y$ left, $z$ up, yaw counter-clockwise); the Tello's \code{rc} convention is
 right / forward / up / clockwise, and the driver converts between the two.
 
@@ -201,6 +214,7 @@ File & Why it exists & Ch. \\
 \file{video\_reader.py} & optional low-latency H.264 decoding (\code{low\_latency\_video:=true}) & \ref{ch:driver} \\
 \file{ros\_env.py} & local-only DDS settings for every node & \ref{ch:driver} \\
 \file{session\_recorder.py} & flight logs (video, poses, commands) & \ref{ch:ident} \\
+\file{balloons\_node.py} & \code{tello\_balloons}: external-camera balloons (UDP) $\to$ \topic{/balloons}, RViz, TF of the camera & \ref{ch:balloons} \\
 \file{teleop.py} & keyboard flight; its \code{read\_key} is the ``any key = land'' of the missions & \ref{ch:missions} \\
 \midrule
 \multicolumn{3}{@{}l}{\textbf{\file{missions/}}: flight programs} \\
@@ -208,6 +222,7 @@ File & Why it exists & Ch. \\
 \file{tour.py} & \code{goto} in front of a marker; \code{tello\_marker\_tour} and \code{tello\_goto 49 35} & \ref{ch:missions} \\
 \file{patrol.py} & laps of the zone, type a marker id to go to it & \ref{ch:missions} \\
 \file{strike.py}, \file{trajectory.py} & fast planned legs with model feedforward (quintic trajectories) & \ref{ch:missions} \\
+\file{hunt.py} & the demo: fixed-heading patrol, dash through the red balloon, back before it & \ref{ch:balloons} \\
 \midrule
 \multicolumn{3}{@{}l}{\textbf{\file{identification/}}: where \file{core/model.py} comes from} \\
 \file{step\_test.py} & identification / validation flight (velocity doublets), a \code{Mission} on the raw pose & \ref{ch:ident} \\
@@ -221,8 +236,9 @@ File & Why it exists & Ch. \\
 \file{flight\_report.py}, \file{ekf\_replay.py},\newline \file{calibrate\_camera.py}, \file{make\_print\_sheets.py} & analysis, EKF replay, calibration, printing & \ref{ch:ident} \\
 \file{room\_mapper.py}, \file{align\_scan.py},\newline \file{room\_mesh\_to\_map.py} & marker map, room scan & \ref{ch:mapping} \\
 \file{free\_zone.py}, \file{zone\_view.py}, \file{set\_home.py} & flight zone, viewer, takeoff pad & \ref{ch:mapping} \\
-\file{ext\_camera.py} & external camera: self-calibration on the wall markers, balloons in the map (Windows side) & --- \\
+\file{ext\_camera.py} & external camera: self-calibration on the wall markers, balloons in the map (Windows side) & \ref{ch:balloons} \\
 \file{tello\_driver/launch/}\newline\file{real.launch.py}, \file{tello.bat} & starting everything & \ref{ch:mapping} \\
+\file{ruff.toml} (repository root) & the lint rules: \code{ruff check .} must pass before a push & \ref{ch:overview} \\
 \bottomrule
 \end{longtable}
 \end{center}
@@ -237,5 +253,20 @@ ros2 launch tello_driver real.launch.py mock:=true      # simulated drone
 # terminal 2: a mission or the keyboard
 ros2 run tello_driver tello_patrol      # laps; type 35 + ENTER = go to marker 35
 ros2 run tello_driver tello_teleop
+ros2 run tello_driver tello_hunt       # the balloon hunt (after "tello.bat hunt")
 \end{lstlisting}
 Or double-click \file{tello.bat} on Windows, which connects the Wi-Fi dongle to the drone and opens both terminals.
+For the hunt, run \code{tello.bat hunt} from a Windows terminal: it also opens the Logitech detection window
+(\code{tools/ext\_camera.py detect --method colour --diameter 0.20}) and launches ROS with \code{min\_wall:=0.4};
+then type \code{ros2 run tello\_driver tello\_hunt} in the ``Tello commands'' window.
+
+\section{Code conventions}\label{sec:conventions}
+
+\file{ruff.toml} at the root of the repository (added November 30) fixes the code style: line length 140, rules
+\code{E}, \code{W} (pycodestyle), \code{F} (pyflakes: unused imports and variables, undefined names), \code{I}
+(import order) and \code{B007} (unused loop variable); \file{docs/book/figures} is excluded (one-off plotting
+scripts), and two files have one exception each (\file{tools/zone\_view.py}: the HTML page is one long string;
+\file{core/zone.py}: \code{I} is the inside mask, as in the maths). \code{ruff check .} must pass before a push
+(\code{pip install ruff}). The November 30 cleanup sorted the imports, removed unused variables and loop variables,
+and translated the last French messages (\file{tools/calibrate\_camera.py}, \file{tools/zone\_view.py}) into
+English.
