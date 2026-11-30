@@ -52,13 +52,14 @@ class Hunt(Strike):
         p = self.declare_parameter
         self.face = math.radians(p("face_yaw_deg", -135.0).value)  # heading kept all along: the 47/21/46 corner
         self.balloon_r = p("diameter", 0.20).value / 2.0          # contact when centres < CAGE_R + balloon_r
+        # (replaced by the diameter the external camera assumes, sent in /balloons: one value for both)
         self.patrol_v = p("patrol_v", 0.4).value
         self.patrol_timeout = p("patrol_timeout", 180.0).value  # s of patrol without a red balloon: land
         self.confirm = p("confirm", 1.0).value                   # s the red balloon must be stable
         self.through = p("through", 0.25).value                  # m aimed beyond the balloon centre
         self.before = p("before", 0.5).value                     # m before the balloon centre, after the hit
         self.hold = p("hold", 2.0).value                         # s hovering there
-        self.z_reach = p("z_reach", 0.25).value                  # balloon centre this far from the band: reachable
+        self.z_reach_p = p("z_reach", -1.0).value  # balloon centre this far from the band: reachable (< 0: from contact)
         self.blue_clear = p("blue_clear", 0.5).value
         self.repeat = p("repeat", False).value
         self.patrol_z = min(p("patrol_z", 2.08).value, self.z_lim[1] - 0.05)   # height of marker 35
@@ -68,6 +69,7 @@ class Hunt(Strike):
         self.see_max = p("see_max", 3.5).value                   # m: markers farther than that are not detected
         self.enough = p("enough_markers", 3).value
         self.hold_z = None                                       # height held during the turn
+        self.faced = False                                       # True once turned to `face`: searches keep it
         self.K_body = (M.K_X, M.K_Y)
         self.red, self.blue = [], None                           # red: [(t, x, y, z)] fresh detections
         self.create_subscription(String, "/balloons", self.on_balloons, 10)
@@ -82,6 +84,10 @@ class Hunt(Strike):
         except ValueError:
             return
         now = time.time()
+        d = b.get("diameter")
+        if d and abs(d / 2.0 - self.balloon_r) > 0.005:
+            self.say(f"  balloon diameter {d:.2f} m (from the external camera, its --diameter)")
+            self.balloon_r = d / 2.0
         r = b.get("red")
         if r and not r.get("stale") and r.get("age", 9) < 0.5:
             self.red.append((now, r["x"], r["y"], r["z"]))
@@ -108,6 +114,15 @@ class Hunt(Strike):
             self.say(f"  red balloon: {text}")
             self._why, self._why_t = text, time.time()
 
+    def z_reach(self):
+        """How far above/below the band the balloon centre may be: the drone, held in the band, still touches it
+        (centres closer than CAGE_R + balloon_r) with 5 cm left for the tracking error. 0.15 m for 20 cm."""
+        return self.z_reach_p if self.z_reach_p >= 0 else CAGE_R + self.balloon_r - 0.05
+
+    def search_yaw(self):
+        """Markers lost: search around the fixed heading (its markers), not the takeoff heading."""
+        return self.face if self.faced else self.p0[3]
+
     # ---------------------------------------------------------------- what the Tello camera sees
     def visible(self, p, yaw):
         """(number of markers the camera sees from p with heading yaw, distance of the nearest one)."""
@@ -133,9 +148,10 @@ class Hunt(Strike):
         (traj, end, direction) or (None, reason, None). The duration uses the drone's gain in the direction of
         the dash relative to the fixed heading (sideways 0.83 is faster than forward 0.66)."""
         zt = min(max(B[2], self.z_lim[0]), self.z_lim[1])
-        if abs(B[2] - zt) > self.z_reach:
+        reach = self.z_reach()
+        if abs(B[2] - zt) > reach:
             return None, f"centre at {B[2]:.2f} m, the drone flies {self.z_lim[0]:.2f}-{self.z_lim[1]:.2f} m: " \
-                         f"put it between {self.z_lim[0] - self.z_reach + 0.05:.2f} and {self.z_lim[1] + self.z_reach - 0.05:.2f} m", None
+                         f"put it between {self.z_lim[0] - reach + 0.03:.2f} and {self.z_lim[1] + reach - 0.03:.2f} m", None
         u = np.array([B[0] - start[0], B[1] - start[1], 0.0])
         if np.linalg.norm(u) < 0.05:
             u = np.array([math.cos(self.face), math.sin(self.face), 0.0])
@@ -208,6 +224,7 @@ class Hunt(Strike):
         self.say(f"Turning {e:+.0f} deg to face the 47/21/46 corner (heading {math.degrees(self.face):.0f}), "
                  f"climbing to {self.patrol_z:.2f} m")
         self.turn_to(self.face, timeout=8.0)
+        self.faced = True
         up = self.here().copy()
         up[2] = self.patrol_z
         self.track(Quintic(self.here(), up, 0.3, 0.6, **self.qkw()), self.face, "climb", settle=0.5, tol=0.08)

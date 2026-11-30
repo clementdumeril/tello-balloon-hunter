@@ -94,12 +94,22 @@ become stale.
 \item \textbf{Code cleanup with ruff.} \file{ruff.toml} (rules E, W, F, I, B007, line length 140); imports sorted,
   unused imports, variables and loop variables removed, \code{ruff check .} passes. The last French messages
   (\file{tools/calibrate\_camera.py}, \file{tools/zone\_view.py}) are now in English.
+\item \textbf{Four hunt bugs found while writing Chapter~\ref{ch:balloons}, fixed.}
+  (1) \code{tello\_balloons} keeps the red detection closest to the tracked balloon (\code{pick}, gate 0.5~m)
+  instead of the last one of the list: a red object elsewhere no longer replaces the balloon.
+  (2) \code{z\_reach} is now derived from the contact distance, $\text{CAGE\_R} + r - 0.05 = 0.15$~m, instead of
+  0.25~m: an untouchable balloon is refused with the height message.
+  (3) Markers lost during the hunt: the search turns around the fixed heading (\code{Mission.search\_yaw}, overridden
+  by the hunt), not towards the takeoff heading.
+  (4) One balloon diameter: \file{tools/ext\_camera.py} (default now 0.20~m) sends its \code{--diameter} with every
+  message and both \code{tello\_balloons} and \code{tello\_hunt} use it.
+  Tested on the fake drone with a red decoy appended last to every message and a 24~cm balloon: a centre 0.21~m
+  above the band was refused, the contact distance became 0.22~m, the decoy was ignored, hit at 18~cm.
 \end{enumerate}
 
-New open points found while documenting this code are listed in the review box of Chapter~\ref{ch:balloons}; the
-most important are the depth-from-size sensitivity of the balloon position, the patrol band defined in map $y$
-rather than along the new heading, \code{z\_reach} larger than the contact distance, and searches that turn back
-towards the takeoff heading.
+Other open points found while documenting this code are listed in the review box of Chapter~\ref{ch:balloons};
+the most important are the depth-from-size sensitivity of the balloon position and the patrol band defined in map
+$y$ rather than along the new heading.
 
 \section{Priority 1: still open}
 

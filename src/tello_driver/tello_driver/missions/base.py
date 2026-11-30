@@ -266,6 +266,11 @@ class Mission(Node):
             self.say(f"  markers lost for {lost:.0f} s: turning to find them")
         self.send(cw=max(-0.5, min(0.5, 0.9 * wrap(target - yaw))), blind=True)
 
+    def search_yaw(self):
+        """Heading around which run() searches for the markers: the start heading; a mission that flies another
+        fixed heading (the hunt) overrides it."""
+        return self.p0[3]
+
     def search_until_found(self, base_yaw, timeout=None):
         t0 = time.time()
         while self.pose_age() > 0.3:
@@ -286,7 +291,7 @@ class Mission(Node):
             if self.pose_age() > 1.0 and self.p0 is not None and (restart_on_loss or search_on_loss):
                 if restart_on_loss:
                     raise Lost()
-                self.search_until_found(self.p0[3])
+                self.search_until_found(self.search_yaw())
                 nxt = time.time()
                 continue
             if fn() is False:

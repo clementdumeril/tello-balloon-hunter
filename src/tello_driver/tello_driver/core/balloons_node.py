@@ -7,7 +7,9 @@ This node keeps, per colour, the detections of the last `window` seconds and pub
     /balloons/markers  visualization_msgs/MarkerArray: spheres in RViz + the external camera position
 A balloon, once seen, stays at its last position (the drone hides it, the camera loses it...): "stale" is true and
 the sphere is pale after `max_age` s without detection. One balloon per colour (checkpoint 1: one red, one blue);
-with several of one colour, the most confident detection of each image is kept.
+with several of one colour, the one closest to the balloon being tracked is kept (a red object elsewhere in
+the image does not replace it, see pick()); with nothing tracked yet, the most confident one.
+The camera also sends the balloon diameter it assumes (--diameter): it is passed on in /balloons ("diameter").
 
     ros2 run tello_driver tello_balloons          (or real.launch.py balloons:=true)
 """
@@ -41,7 +43,8 @@ class Balloons(Node):
         self.port = int(p("port", 9870).value)
         self.window = p("window", 0.5).value     # s of detections averaged (median): noise vs lag
         self.max_age = p("max_age", 1.0).value   # s without detection: "stale" (kept, drawn pale)
-        self.diameter = p("diameter", 0.20).value
+        self.diameter = p("diameter", 0.20).value   # replaced by the one ext_camera.py sends
+        self.gate = p("gate", 0.5).value           # m: a detection this far from the tracked balloon is another object
         repo = os.environ.get("TELLO_REPO", str(Path.home() / "tello_ws/src/tello-balloon-hunter"))
         self.cam_file = p("ext_camera_file", os.path.join(repo, "config", "ext_camera.yaml")).value
         self.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
@@ -150,13 +153,26 @@ class Balloons(Node):
                 continue
             now = time.time()
             self.n_rx, self.t_rx = self.n_rx + 1, now
-            best = {}
-            for b in msg.get("balloons", []):
-                c = b.get("colour")
-                if c in RGB and b.get("score", 0) >= best.get(c, {}).get("score", -1):
-                    best[c] = b
-            for c, b in best.items():
-                self.hist[c].append((now, b["x"], b["y"], b["z"]))
+            if msg.get("diameter"):
+                self.diameter = float(msg["diameter"])
+            for c in RGB:
+                b = self.pick(c, [b for b in msg.get("balloons", []) if b.get("colour") == c], now)
+                if b is not None:
+                    self.hist[c].append((now, b["x"], b["y"], b["z"]))
+
+    def pick(self, c, dets, now):
+        """The detection of colour c to keep. While a balloon is tracked (seen less than max_age ago), the closest
+        one to it, if within `gate`; otherwise the most confident (colour detections all score 1.0: then the
+        first). A red poster or a red shirt elsewhere in the image is never averaged with the balloon."""
+        if not dets:
+            return None
+        last = self.last.get(c)
+        if last is not None and now - last[0] < self.max_age:
+            P = np.array(last[1:4])
+            d = [float(np.linalg.norm(np.array([b["x"], b["y"], b["z"]]) - P)) for b in dets]
+            k = int(np.argmin(d))
+            return dets[k] if d[k] < self.gate else None
+        return max(dets, key=lambda b: b.get("score", 0))
 
     def estimate(self):
         """Median of the last `window` s per colour. A balloon does not move: once seen it STAYS at its last
@@ -173,9 +189,13 @@ class Balloons(Node):
             out[c] = {"x": x, "y": y, "z": z, "age": round(age, 2), "n": n, "stale": age > self.max_age}
         return out
 
+    def message(self):
+        """/balloons: the estimates per colour and the diameter the camera assumes."""
+        return {**self.estimate(), "diameter": self.diameter}
+
     def publish(self):
         est = self.estimate()
-        self.pub.publish(String(data=json.dumps(est)))
+        self.pub.publish(String(data=json.dumps(self.message())))
         ma = MarkerArray()
         for k, c in enumerate(RGB):
             m = Marker()

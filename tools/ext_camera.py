@@ -283,7 +283,7 @@ def cmd_detect(a):
                     continue  # outside the room (a blue sheet, a red poster): not a balloon
                 balloons.append({"colour": c, "x": round(float(p[0]), 3), "y": round(float(p[1]), 3),
                                  "z": round(float(p[2]), 3), "dist": round(float(d), 2), "score": round(s, 2)})
-        sock.sendto(json.dumps({"t": t, "balloons": balloons}).encode(), UDP)
+        sock.sendto(json.dumps({"t": t, "diameter": a.diameter, "balloons": balloons}).encode(), UDP)
         for name, col in (("colour", (0, 255, 255)), ("yolo", (255, 0, 255))):
             for c, box, s in dets[name]:
                 x0, y0, x1, y1 = map(int, box)
@@ -342,7 +342,8 @@ def main():
     p.add_argument("--max-frames", type=int, default=0, help="stop after N frames (0: Esc)")
     p.add_argument("--weights", default=str(REPO / "models" / "yolo_world_balloon.pt"),
                    help="downloaded automatically by ultralytics the first time")
-    p.add_argument("--diameter", type=float, default=0.28, help="balloon diameter (m), measure it")
+    p.add_argument("--diameter", type=float, default=0.20,
+                   help="balloon diameter (m), measure it; sent to ROS, the hunt uses the same value")
     p.add_argument("--no-show", action="store_true")
     a = ap.parse_args()
     (REPO / "logs").mkdir(exist_ok=True)
