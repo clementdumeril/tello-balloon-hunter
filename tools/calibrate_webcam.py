@@ -1,7 +1,7 @@
 """
 Camera calibration from checkerboard pictures.
 
-    python3 tools/calibrate_webcam.py captures/calib_1280x720 --cols 8 --rows 6 --square 0.025
+    python3 tools/calibrate_webcam.py captures/calib_320x240 --cols 10 --rows 7 --square 0.023
 
 --cols and --rows are the number of INNER corners, not squares (a 9 x 7 board
 has 8 x 6). --square is the side of one square in meters.
