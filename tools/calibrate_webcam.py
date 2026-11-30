@@ -12,13 +12,14 @@ import argparse
 import glob
 import json
 import os
+from pathlib import Path
 
 import cv2
 import numpy as np
 
 from common import CALIBRATION_DIR, CALIBRATION_PATH
 
-OUT_DIR = CALIBRATION_DIR
+OUT_DIR = Path(CALIBRATION_DIR)
 SUBPIX_WINDOW = (11, 11)
 SUBPIX_CRITERIA = (cv2.TERM_CRITERIA_EPS + cv2.TERM_CRITERIA_MAX_ITER, 30, 1e-3)
 
@@ -153,7 +154,7 @@ def main():
                    glob.glob(os.path.join(args.image_dir, '*.jpg')))
     if not paths:
         raise SystemExit(f'no images in {args.image_dir}')
-    os.makedirs(OUT_DIR / 'corners', exist_ok=True)
+    os.makedirs(OUT_DIR/ 'corners', exist_ok=True)
     os.makedirs(OUT_DIR / 'undistorted', exist_ok=True)
 
     grid = board_points(args.cols, args.rows, args.square)
