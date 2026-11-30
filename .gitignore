@@ -37,3 +37,7 @@ config/home.yaml
 # downloaded model weights
 models/
 *.pt
+
+# local backups of the marker map (tools/fix scripts) and the built book
+config/markers.yaml.bak*
+docs/book/main.pdf

@@ -19,13 +19,13 @@ import struct
 import time
 from pathlib import Path
 
+import cv2
 import numpy as np
 import rclpy
 import rclpy.executors
 import yaml
-from geometry_msgs.msg import Point
+from geometry_msgs.msg import Point, TransformStamped
 from rclpy.node import Node
-from geometry_msgs.msg import TransformStamped
 from sensor_msgs.msg import CameraInfo, Image
 from std_msgs.msg import String
 from tf2_ros import StaticTransformBroadcaster
@@ -59,7 +59,8 @@ class Balloons(Node):
         self.static_tf = StaticTransformBroadcaster(self)
         self.cal = None
         try:
-            self.cal = yaml.safe_load(open(self.cam_file))
+            with open(self.cam_file) as f:
+                self.cal = yaml.safe_load(f)
             self.static_tf.sendTransform(self.camera_tf())
         except OSError:
             self.get_logger().warn(f"no {self.cam_file}: the external camera is not in TF")
@@ -93,7 +94,6 @@ class Balloons(Node):
                 self.img_parts = {}
         if jpg is None:
             return
-        import cv2
         img = cv2.imdecode(np.frombuffer(jpg, np.uint8), cv2.IMREAD_COLOR)
         if img is None:
             return
@@ -198,13 +198,11 @@ class Balloons(Node):
         self.pub_m.publish(ma)
 
     def camera_marker(self):
-        """The external camera (config/ext_camera.yaml): an arrow along its optical axis."""
-        try:
-            cal = yaml.safe_load(open(self.cam_file))
-        except OSError:
+        """The external camera (config/ext_camera.yaml, read at start): an arrow along its optical axis."""
+        if self.cal is None:
             return None
-        C = np.array(cal["C_map"])
-        axis = np.array(cal["R_cam_to_map"]) @ np.array([0.0, 0.0, 1.0])
+        C = np.array(self.cal["C_map"])
+        axis = np.array(self.cal["R_cam_to_map"]) @ np.array([0.0, 0.0, 1.0])
         m = Marker()
         m.header.frame_id, m.header.stamp = "map", self.get_clock().now().to_msg()
         m.ns, m.id, m.type, m.action = "ext_camera", 0, Marker.ARROW, Marker.ADD

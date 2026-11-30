@@ -38,7 +38,7 @@ def surface_points(V, F, step=0.03):
     size = np.maximum(np.linalg.norm(b - a, axis=1), np.linalg.norm(c - a, axis=1))
     big = size > step
     for k in range(1, 6):
-        for j in range(0, 6 - k + 1):
+        for j in range(6 - k + 1):
             u, v = k / 6, j / 6
             if u + v <= 1:
                 pts.append(a[big] + u * (b[big] - a[big]) + v * (c[big] - a[big]))

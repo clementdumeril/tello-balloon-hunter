@@ -39,7 +39,7 @@ def load_camera_info(path, width, height, frame_id):
     info.header.frame_id = frame_id
     info.width, info.height = width, height
     if path:
-        with open(path, "r", encoding="utf-8") as f:
+        with open(path, encoding="utf-8") as f:
             c = yaml.safe_load(f)
         info.k = [float(v) for v in c["camera_matrix"]["data"]]
         info.d = [float(v) for v in c["distortion_coefficients"]["data"]]
@@ -489,7 +489,7 @@ class TelloDriver(Node):
     def end_climb(self, msg):
         self.climb_target = None
         self.get_logger().info(msg)
-        return None
+        return
 
     def srv_land(self, req, res):
         self.rc_target = (0, 0, 0, 0)

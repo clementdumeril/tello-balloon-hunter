@@ -11,7 +11,6 @@ import argparse
 from pathlib import Path
 
 import cv2
-import numpy as np
 import yaml
 from PIL import Image, ImageDraw, ImageFont
 

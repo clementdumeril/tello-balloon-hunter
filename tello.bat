@@ -23,7 +23,7 @@ if /i not "%~1"=="hunt" goto no_cam
 echo Starting the balloon detection on the Logitech camera ...
 rem colour detection only: ~15 fps instead of ~5 with YOLO (which found nothing on Nov 19); balloon ~20 cm wide
 start "Balloons - Logitech camera" /d "%~dp0." cmd /k python tools\ext_camera.py detect --method colour --diameter 0.20
-rem the hunt faces the 49 wall and may fly with the cage 30 cm from it: wall guard at 0.4 m instead of 0.7
+rem the hunt may fly with the cage 30 cm from the 49 wall: wall guard at 0.4 m instead of 0.7
 set "LAUNCH_ARGS=min_wall:=0.4"
 :no_cam
 

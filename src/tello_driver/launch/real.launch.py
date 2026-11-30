@@ -161,7 +161,7 @@ def generate_launch_description():
                               description="room scan OBJ in the map frame; auto = ~/tello_ws/room_scan/room_map.obj"),
         DeclareLaunchArgument("min_wall", default_value="0.7",
                               description="wall guard: no forward motion when a marker in view is closer (m); "
-                                          "tello.bat hunt uses 0.4 (the hunt faces the 49 wall, cage 30 cm from it)"),
+                                          "tello.bat hunt uses 0.4 (the hunt may fly with the cage 30 cm from the 49 wall)"),
         DeclareLaunchArgument("max_height", default_value="2.6",
                               description="ceiling guard (m above the floor): no climbing above max-0.2, descends above"),
         DeclareLaunchArgument("takeoff_height", default_value="auto",

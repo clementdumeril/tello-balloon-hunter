@@ -65,7 +65,7 @@ def load_zone(path):
     if not path:
         return None
     try:
-        with open(path, "r", encoding="utf-8") as f:
+        with open(path, encoding="utf-8") as f:
             z = yaml.safe_load(f)
         if "boxes" in z:
             B = z["boxes"]

@@ -1,4 +1,4 @@
-"""Balloon hunt: the drone faces the 49/21/22 wall the whole time; when the external camera sees the RED balloon, it
+"""Balloon hunt: the drone faces the 47/21/46 corner the whole time; when the external camera sees the RED balloon, it
 flies straight through it, comes back just before it, then lands.
 
     tello.bat hunt                                            (Windows: Logitech detection + ROS + RViz)
@@ -10,11 +10,12 @@ ANY KEY = stop and land. Ctrl+C = land. The driver's guards (zone, ceiling, wall
 Why one fixed heading (Nov 19, after two flights): the first version chose a heading per leg (the most markers in
 view) and turned before each leg. On the real drone a turn made it sink 20 cm and it picked the 44/1/3/28 wall whose
 markers sit at 2.0-2.5 m, above the camera view: it lost its position. Now:
-1. FACE THE WALL. After takeoff ONE turn to `face_yaw_deg` (-90: the camera looks at the y = 0 wall, markers 49, 21,
-   22, 12, 11, 9, 39, 47), holding the height, then the heading never changes: every move is a pure translation,
-   the camera always sees the same markers, no blind turn.
+1. FACE THE CORNER. After takeoff ONE turn to `face_yaw_deg` (-135, Nov 24: the camera looks at the corner of the
+   y = 0 wall, markers 49, 21, 22, 47, 12, and the x = -1.25 wall, markers 46, 17, 23, 24; -90 = the y = 0 wall
+   alone, the Nov 20 version, fewer markers in view), holding the height, then the heading never changes: every
+   move is a pure translation, the camera always sees the same markers, no blind turn.
 2. PATROL at `patrol_z` (2.08 m) at `patrol_v`, a loop of 4 points of the flight zone where the camera sees at least
-   `enough_markers` markers of that wall (computed from the map), between `y_near` and `y_far` from it.
+   `enough_markers` markers (computed from the map), between y = `y_near` and y = `y_far`.
 3. TRIGGER. The red balloon (/balloons, external camera) must be fresh, stable for `confirm` s (spread < 15 cm),
    within reach (centre at most `z_reach` from the flight band, a free point close enough to touch it) and the blue
    balloon, if known, not within `blue_clear` of the line. Otherwise the patrol goes on and says why every 3 s.
@@ -49,7 +50,7 @@ class Hunt(Strike):
     def __init__(self):
         super().__init__()
         p = self.declare_parameter
-        self.face = math.radians(p("face_yaw_deg", -90.0).value)  # heading kept all along: the 49/21/22 wall
+        self.face = math.radians(p("face_yaw_deg", -135.0).value)  # heading kept all along: the 47/21/46 corner
         self.balloon_r = p("diameter", 0.20).value / 2.0          # contact when centres < CAGE_R + balloon_r
         self.patrol_v = p("patrol_v", 0.4).value
         self.patrol_timeout = p("patrol_timeout", 180.0).value  # s of patrol without a red balloon: land
@@ -61,7 +62,7 @@ class Hunt(Strike):
         self.blue_clear = p("blue_clear", 0.5).value
         self.repeat = p("repeat", False).value
         self.patrol_z = min(p("patrol_z", 2.08).value, self.z_lim[1] - 0.05)   # height of marker 35
-        self.y_near, self.y_far = p("y_near", 0.9).value, p("y_far", 2.4).value  # patrol band, m from the wall
+        self.y_near, self.y_far = p("y_near", 0.9).value, p("y_far", 2.4).value  # patrol band in y (49 wall: y = 0)
         # vertical: only the markers well inside the image count (the ones near the top/bottom edge are often missed)
         self.hfov, self.vfov = math.radians(p("cam_hfov_deg", 60.0).value), math.radians(p("cam_vfov_deg", 30.0).value)
         self.see_max = p("see_max", 3.5).value                   # m: markers farther than that are not detected
@@ -163,7 +164,7 @@ class Hunt(Strike):
 
     # ---------------------------------------------------------------- patrol
     def patrol_points(self):
-        """4 corners of the part of the flight zone between y_near and y_far from the wall, each pulled towards the
+        """4 corners of the part of the flight zone between y = y_near and y = y_far, each pulled towards the
         middle until it has room and the camera (fixed heading) sees `enough_markers` markers from it."""
         f = self.zone
         z = self.patrol_z
@@ -201,10 +202,10 @@ class Hunt(Strike):
         return self._ready
 
     def face_wall(self):
-        """The one turn of the flight: to the wall heading, holding the patrol height."""
+        """The one turn of the flight: to the fixed heading, holding the patrol height."""
         self.hold_z = self.patrol_z
         e = math.degrees(wrap(self.face - self.pose[4]))
-        self.say(f"Turning {e:+.0f} deg to face the 49/21/22 wall (heading {math.degrees(self.face):.0f}), "
+        self.say(f"Turning {e:+.0f} deg to face the 47/21/46 corner (heading {math.degrees(self.face):.0f}), "
                  f"climbing to {self.patrol_z:.2f} m")
         self.turn_to(self.face, timeout=8.0)
         up = self.here().copy()
@@ -213,7 +214,7 @@ class Hunt(Strike):
 
     def patrol_until_red(self):
         pts = self.patrol_points()
-        self.say("Patrol (facing the wall, no turn): " +
+        self.say("Patrol (fixed heading, no turn): " +
                  " -> ".join(f"({p[0]:+.2f}, {p[1]:+.2f}) {n} markers" for p, n in pts) +
                  f" at {self.patrol_z:.2f} m, {self.patrol_v} m/s. Waiting for the red balloon (external camera).")
         t0, k = time.time(), 0

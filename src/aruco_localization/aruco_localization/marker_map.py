@@ -35,7 +35,7 @@ def rotation_from_yaw(yaw_rad):
 
 
 def load_marker_map(path):
-    with open(path, "r", encoding="utf-8") as f:
+    with open(path, encoding="utf-8") as f:
         cfg = yaml.safe_load(f)
     default = float(cfg.get("marker_size", 0.15))
     markers = {}

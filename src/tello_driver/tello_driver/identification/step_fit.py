@@ -129,7 +129,7 @@ def solve(data, g, K=None):
     b = np.zeros(n)
     r = 0
     off = 0 if K is not None else 1
-    for j, ((s, t, y), gj) in enumerate(zip(data, g)):
+    for j, ((_s, t, y), gj) in enumerate(zip(data, g)):
         k = len(t)
         if K is None:
             A[r:r + k, 0] = gj
@@ -169,7 +169,7 @@ def grid_fit(data, taus, Ls, cache=None):
     for i, tau in enumerate(taus):
         for k, L in enumerate(Ls):
             g = []
-            for j, (s, t, y) in enumerate(data):
+            for s, t, _y in data:
                 key = (id(s), i, k, len(taus))
                 if cache is not None and key in cache:
                     g.append(cache[key])
@@ -283,7 +283,7 @@ def save(folder, res, Lv, has_sent):
     for a, (ax, r) in zip(axs[:, 0], res.items()):
         model, meas, data = r["_fit"]
         k, t0 = 0, data[0][1][0]
-        for j, (s, t, y) in enumerate(data):
+        for j, (s, t, _y) in enumerate(data):
             n = len(t)
             lbl = j == 0
             a.plot(t - t0, meas[k:k + n], ".", ms=2, color="tab:blue", label="ArUco" if lbl else None)
