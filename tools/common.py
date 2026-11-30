@@ -5,6 +5,7 @@ import csv
 import json
 import os
 from dataclasses import dataclass
+from pathlib import Path
 
 import cv2
 import numpy as np
@@ -13,6 +14,7 @@ from scipy.spatial.transform import Rotation
 HERE = os.path.dirname(os.path.abspath(__file__))
 OUTPUT_DIR = os.path.join(HERE, 'output')
 CALIBRATION_PATH = os.path.join(HERE, 'calibration', 'calibration.json')
+TOOLS_DIR = Path(HERE)
 
 # Where the camera is on the robot (base_link -> camera optical frame, which is
 # z forward, x right, y down). The translation is the same as in Lab 4's
@@ -21,6 +23,7 @@ CALIBRATION_PATH = os.path.join(HERE, 'calibration', 'calibration.json')
 MOUNT_TRANSLATION = np.array([0.115, 0.0, 0.0])
 MOUNT_PITCH_DEG = 8.12  # positive = tilted up
 MOUNT_ROLL_DEG = -0.17
+
 
 
 def _mount_rotation():
