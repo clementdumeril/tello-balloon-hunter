@@ -13,6 +13,7 @@ from scipy.spatial.transform import Rotation
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 OUTPUT_DIR = os.path.join(HERE, 'output')
+CALIBRATION_DIR = os.path.join(HERE, 'calibration')
 CALIBRATION_PATH = os.path.join(HERE, 'calibration', 'calibration.json')
 TOOLS_DIR = Path(HERE)
 
