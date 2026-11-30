@@ -1,0 +1,24 @@
+image_width: 320
+image_height: 240
+camera_name: c922
+camera_matrix:
+  rows: 3
+  cols: 3
+  data: [234.4394682699, 0.0, 156.7687824825,
+         0.0, 238.0102783614, 99.0923282614,
+         0.0, 0.0, 1.0]
+distortion_model: plumb_bob
+distortion_coefficients:
+  rows: 1
+  cols: 5
+  data: [-0.9241275438, 10.0924808482, 0.0204632976, 0.0121839162, -30.1899150476]
+rectification_matrix:
+  rows: 3
+  cols: 3
+  data: [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0]
+projection_matrix:
+  rows: 3
+  cols: 4
+  data: [234.4394682699, 0.0, 156.7687824825, 0.0,
+         0.0, 238.0102783614, 99.0923282614, 0.0,
+         0.0, 0.0, 1.0, 0.0]
