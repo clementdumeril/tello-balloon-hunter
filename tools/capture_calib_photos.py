@@ -21,8 +21,8 @@ REPO_ROOT = TOOLS_DIR.parent
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--camera", type=int, default=0, help="webcam index (default: 0)")
-    ap.add_argument("--width", type=int, default=1280, help="frame width in pixels")
-    ap.add_argument("--height", type=int, default=720, help="frame height in pixels")
+    ap.add_argument("--width", type=int, default=320, help="frame width in pixels")
+    ap.add_argument("--height", type=int, default=240, help="frame height in pixels")
     ap.add_argument("--cols", type=int, default=8, help="inner corners across")
     ap.add_argument("--rows", type=int, default=6, help="inner corners down")
     ap.add_argument("--square", type=float, default=0.025, help="square size in meters")
