@@ -18,6 +18,7 @@ import os
 import threading
 import time
 
+import cv2
 import numpy as np
 import rclpy
 import yaml
@@ -197,6 +198,13 @@ class TelloDriver(Node):
         self.require_video = p("require_video", True).value
         self.video_hover_after = p("video_hover_after", 1.0).value  # s without image in flight: mission ignored, hover
         self.video_land_after = p("video_land_after", 5.0).value    # s without image in flight: land
+        # FROZEN video (Dec 1: the Tello sent the SAME ground picture during a whole flight: images kept coming, no
+        # marker was ever seen, the drone flew blind): after a takeoff, a 50 cm climb or a 30 deg turn the picture
+        # must have changed (grey 64x48 mean difference; frozen 1.6, a real move >> 3). If not, its images are not
+        # real: not published, video_age grows -> hover, then land (the rules above), and the stream is restarted.
+        self.freeze_diff = p("freeze_diff", 3.0).value
+        self.freeze_ref = None      # (thumbnail, h cm, yaw deg) of the last reference image
+        self.video_frozen = False
         self.state_freeze_land = p("state_freeze_land", 3.0).value  # s of identical telemetry in flight: land
         self.real_frame_t = 0.0
         self.state_change_t, self.prev_state = time.time(), None
@@ -285,6 +293,9 @@ class TelloDriver(Node):
         # djitellopy starts with a black 400x300 placeholder before the first decoded frame: skip it
         if frame.shape[:2] == (300, 400) and not frame.any():
             return
+        if self.check_frozen(frame):
+            self.last_frame = frame
+            return
         self.last_frame = frame
         self.last_frame_t = self.real_frame_t = time.time()
         self.video_count += 1
@@ -309,6 +320,43 @@ class TelloDriver(Node):
         self.info.header.stamp = stamp
         self.pub_info.publish(self.info)
 
+    def check_frozen(self, frame):
+        """True while the video is frozen: the picture did not change although the drone took off, climbed or sank
+        50 cm, or turned 30 deg since the reference image. Compared only after such a move: in a hover two real
+        images can be as alike as frozen ones (past flights: 5 % of the pairs below 1)."""
+        h, yaw = self.state.get("h"), self.state.get("yaw")
+        if self.mock or not isinstance(h, (int, float)) or not isinstance(yaw, (int, float)):
+            return self.video_frozen
+        g = cv2.resize(cv2.cvtColor(frame, cv2.COLOR_RGB2GRAY), (64, 48), interpolation=cv2.INTER_AREA).astype(np.float32)
+        if self.freeze_ref is None:
+            self.freeze_ref = (g, h, yaw)
+            return False
+        g0, h0, y0 = self.freeze_ref
+        turned = abs((yaw - y0 + 180) % 360 - 180)
+        if abs(h - h0) < 50 and turned < 30:
+            return self.video_frozen
+        diff = float(np.abs(g - g0).mean())
+        frozen = diff < self.freeze_diff
+        if frozen and not self.video_frozen:
+            self.get_logger().error(f"VIDEO FROZEN: the same picture (difference {diff:.1f}) after moving {abs(h - h0)} cm "
+                                    f"/ {turned:.0f} deg: no real image (hover, then land); restarting the stream. "
+                                    "If it happens again: switch the drone OFF, let it cool, ON.")
+            threading.Thread(target=self.restart_stream, daemon=True).start()
+        elif not frozen and self.video_frozen:
+            self.get_logger().info(f"video moving again (difference {diff:.1f})")
+        self.video_frozen = frozen
+        self.freeze_ref = (g, h, yaw)
+        return frozen
+
+    def restart_stream(self):
+        """streamoff then streamon: a second streamon alone does not restart a stuck encoder."""
+        for c in ("streamoff", "streamon"):
+            try:
+                self.tello.send_command_without_return(c)
+            except Exception:  # noqa: BLE001
+                pass
+            time.sleep(1.0)
+
     # ---------------------------------------------------------------- telemetry
     def poll_state(self):
         try:
@@ -331,6 +379,7 @@ class TelloDriver(Node):
         st["busy"] = self.busy.locked() or self.climb_target is not None
         st["video_fps"] = round(self.video_fps, 1)  # images published per second (the Tello sends 30 at most)
         st["video_age"] = round(self.video_age(), 2)  # s since the last real image
+        st["video_frozen"] = self.video_frozen           # same picture although the drone moved
         st["hold"] = self.safety.hold_target is not None  # position hold active (no horizontal command): flight_report
         st["guard"] = self.safety.guard_now()               # the guard that changed the command, if any
         self.pub_tel.publish(String(data=json.dumps(st)))

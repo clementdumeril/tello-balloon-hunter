@@ -74,6 +74,7 @@ class Strike(Mission):
         frozen = 0.0
         errs = []
         state = {"done": False}
+        self.abandon = False
 
         def step():
             nonlocal frozen
@@ -82,8 +83,10 @@ class Strike(Mission):
                 return False
             if self.pose_age() > 0.6:
                 frozen += 1.0 / RATE  # pause the reference until the markers come back
-                self.send()
+                self.lost_step()
                 return None
+            if self.abandon:  # the drone flew elsewhere while the markers were lost (the hunt: back to the pad)
+                return False
             t = now - t0 - frozen
             pd, vd, _ = traj.at(t)
             _, vff, aff = traj.at(t + self.L_u)
@@ -119,6 +122,11 @@ class Strike(Mission):
             return None
         return {"T": traj.T, "rms": float(np.sqrt(np.mean(np.square(errs)))), "max": float(np.max(errs)),
                 "dist": traj.d, "elapsed": time.time() - t0, "frozen": frozen}
+
+    def lost_step(self):
+        """One command while the markers are lost inside track(): hover. The hunt overrides it (search, then fly
+        back above the pad; it then sets self.abandon so that the trajectory is dropped once they are found)."""
+        self.send()
 
     def turn_to(self, yaw_t, timeout=6.0):
         def step():

@@ -34,7 +34,7 @@ if "%MODE%"=="" set "MODE=real"
 set "LAUNCH_ARGS="
 set "STEPS=5"
 if /i "%MODE%"=="hunt" set "STEPS=7"
-if /i "%MODE%"=="hunt" set "LAUNCH_ARGS=min_wall:=0.4"
+if /i "%MODE%"=="hunt" set "LAUNCH_ARGS=min_wall:=0.4 takeoff_height:=1.5"
 if /i "%MODE%"=="mock" set "LAUNCH_ARGS=mock:=true"
 if /i "%MODE%"=="mock" set "STEPS=1"
 set /a S=0

@@ -1,31 +1,35 @@
-"""Balloon hunt: the drone holds its position in front of the marker 39 wall, camera on the wall; when the external
-camera sees the RED balloon, it flies straight through it, comes back just before it, then lands.
+"""Balloon hunt: the drone holds its position facing the marker 39 wall; when the external camera sees the RED
+balloon, it flies straight through it, comes back just before it, then back to its hold point.
 
     tello.bat hunt                                            (Windows: Logitech detection + ROS + RViz)
     ros2 run tello_driver tello_hunt                          (WSL, "Tello commands" window; you stay next to it)
-    ros2 run tello_driver tello_hunt --ros-args -p v_max:=1.0 -p repeat:=true -p diameter:=0.20
+    ros2 run tello_driver tello_hunt --ros-args -p v_max:=1.0 -p repeat:=false -p standby_z:=1.6
 
 ANY KEY = stop and land. Ctrl+C = land. The driver's guards (zone, ceiling, wall, no camera) always apply.
 
-Why one fixed heading (Nov 19, after two flights): the first version chose a heading per leg (the most markers in
-view) and turned before each leg. On the real drone a turn made it sink 20 cm and it picked the 44/1/3/28 wall whose
-markers sit at 2.0-2.5 m, above the camera view: it lost its position. Now:
-1. FACE THE WALL. After takeoff ONE turn to `face_yaw_deg` (-90: the camera looks at the y = 0 wall, markers 49,
-   21, 22, 12, 11, 9, 39, 47, 41), holding the height, then the heading never changes: every move is a pure
-   translation, the camera always sees the same markers, no blind turn.
-2. HOLD in front of marker 39: the standby point (`standby_x`, `standby_y`, `standby_z`) = (-0.20, 2.00, 2.08), 2 m
-   from the wall, where the camera sees 9 markers (39 included: it is low, 1.55 m, and seen only from ~2 m away).
-   The drone stabilises there (the tracking controller on a zero-length trajectory: P + I on the EKF position) and
-   waits for the balloon, `wait_timeout` s at most. (Nov 30: replaces the patrol of 4 points, at the team's request.)
-3. TRIGGER. The red balloon (/balloons, external camera) must be fresh, stable for `confirm` s (spread < 15 cm),
+The flight (Dec 1, as the team asked after the flight where the drone took off on a frozen video and drifted):
+0. ON THE PAD (marker 48 on the floor, config/home.yaml), facing the marker 46 wall (x = -1.25).
+1. TAKEOFF AND CLIMB to `standby_z` = 1.50 m (tello.bat: takeoff_height:=1.5), the start point is measured on the
+   46 wall markers (rows at 1.5 and 1.95 m, 1.75 m away).
+2. FORWARD `standby_forward` = 0.20 m towards the 46 wall, same heading: the HOLD POINT, pad + 20 cm.
+3. TURN LEFT to `face_yaw_deg` (-90: the camera on the y = 0 wall, markers 49, 39, 21, 12, 11), holding the height.
+   From then on the heading never changes (Nov 19: turns made the drone sink and lose its markers): every move is a
+   pure translation and the camera always sees the same wall.
+4. HOLD there (the tracking controller on a zero-length trajectory: P + I on the EKF position), `wait_timeout` s
+   at most without a balloon, then back above the pad and land.
+MARKERS LOST, in any phase: `lost_search` s of search around the wall heading, then the drone flies back BLIND above
+the pad at the hold height (from its last known position, at the driver's blind speed, heading from the IMU, height
+from the Tello's altimeter): the 1 m3 above the pad is free. There it turns slowly until it sees markers again and
+goes back to the hold point; nothing after `hunt_lost_timeout` s: it lands, on the pad.
+5. TRIGGER. The red balloon (/balloons, external camera) must be fresh, stable for `confirm` s (spread < 15 cm),
    within reach (centre at most `z_reach` from the flight band, a free point close enough to touch it) and the blue
    balloon, if known, not within `blue_clear` of the line. Otherwise the drone keeps holding and says why every 3 s.
-4. DASH. Stop, re-read the balloon, one minimum-jerk trajectory (v_max, a_max) aimed `through` m BEYOND its centre
+6. DASH. Stop, re-read the balloon, one minimum-jerk trajectory (v_max, a_max) aimed `through` m BEYOND its centre
    (the cage touches it while still fast), same heading. Model feedforward per body axis (forward 0.66, left 0.83)
    + P on the EKF; if the pose is lost the reference freezes and the drone hovers (reported as "blind").
-5. BACK BEFORE THE BALLOON: back along the same line to `before` m before the balloon centre (on the side it came
-   from), hover `hold` s there (the external camera says whether the balloon moved = hit), then back to the standby
-   point (repeat:=true) or fly back above the pad and land.
+7. BACK BEFORE THE BALLOON: back along the same line to `before` m before the balloon centre (on the side it came
+   from), hover `hold` s there (the external camera says whether the balloon moved = hit), then back to the hold
+   point to wait for the next balloon (repeat:=false: back above the pad and land).
 """
 import csv
 import json
@@ -37,7 +41,7 @@ from std_msgs.msg import String
 
 from tello_driver.core import model as M
 from tello_driver.core.zone import clearance
-from tello_driver.missions.base import Abort, run, wrap
+from tello_driver.missions.base import RATE, Abort, run, wrap
 from tello_driver.missions.strike import Strike
 from tello_driver.missions.trajectory import Quintic, check
 
@@ -47,10 +51,17 @@ CAGE_R = 0.10      # m: Tello cage radius
 class Hunt(Strike):
     NODE_NAME = "tello_hunt"
     PREFIX = "hunt"
+    MOVE_TO_ZONE_CENTRE = False   # the hold point is defined from the pad, not the middle of the zone
 
     def __init__(self):
         super().__init__()
         p = self.declare_parameter
+        from tello_driver.core.home import load_home
+        self.pad = load_home(self.get_parameter("home_file").value)   # marker 48 on the floor: x, y, yaw_deg
+        self.lost_max = p("hunt_lost_timeout", 40.0).value    # s without markers (search + flight to the pad): land
+        self.lost_search = p("lost_search", 3.0).value        # s searching on the spot before flying back to the pad
+        self.blind_u = p("blind_command", 0.15).value         # m/s command without a pose (driver blind_speed 0.15)
+        self.blind = None                                     # the current blind return (one per loss)
         self.face = math.radians(p("face_yaw_deg", -90.0).value)  # heading kept all along: the marker 39 wall
         self.balloon_r = p("diameter", 0.20).value / 2.0          # contact when centres < CAGE_R + balloon_r
         # (replaced by the diameter the external camera assumes, sent in /balloons: one value for both)
@@ -61,10 +72,19 @@ class Hunt(Strike):
         self.hold = p("hold", 2.0).value                         # s hovering there
         self.z_reach_p = p("z_reach", -1.0).value  # balloon centre this far from the band: reachable (< 0: from contact)
         self.blue_clear = p("blue_clear", 0.5).value
-        self.repeat = p("repeat", False).value
-        # where the drone waits: in front of marker 39 (x = -0.20), 2 m from its wall, at the height of marker 35
-        self.standby = np.array([p("standby_x", -0.20).value, p("standby_y", 2.00).value,
-                                 min(p("standby_z", 2.08).value, self.z_lim[1] - 0.05)])
+        self.repeat = p("repeat", True).value                    # after a hit: back to the hold point, wait again
+        # where the drone waits: the pad + `standby_forward` m in the direction it faces on the pad (the 46 wall), at
+        # `standby_z`; standby_x / standby_y (> -50) give it by hand instead
+        z = min(max(p("standby_z", 1.50).value, self.z_lim[0]), self.z_lim[1] - 0.05)
+        sx, sy = p("standby_x", -99.0).value, p("standby_y", -99.0).value
+        fwd = p("standby_forward", 0.20).value
+        if sx > -50:
+            self.standby = np.array([sx, sy, z])
+        elif self.pad is not None:
+            a = math.radians(self.pad["yaw_deg"])
+            self.standby = np.array([self.pad["x"] + fwd * math.cos(a), self.pad["y"] + fwd * math.sin(a), z])
+        else:
+            self.standby = None
         # vertical: only the markers well inside the image count (the ones near the top/bottom edge are often missed)
         self.hfov, self.vfov = math.radians(p("cam_hfov_deg", 60.0).value), math.radians(p("cam_vfov_deg", 30.0).value)
         self.see_max = p("see_max", 3.5).value                   # m: markers farther than that are not detected
@@ -76,6 +96,7 @@ class Hunt(Strike):
         self._why, self._why_t = "", 0.0
         self._ready_t, self._ready = 0.0, False
         self.hunts = []
+        self.hit_at = None   # where the last HIT balloon was: the same balloon still there is not attacked again
 
     # ---------------------------------------------------------------- balloons
     def on_balloons(self, m):
@@ -186,7 +207,11 @@ class Hunt(Strike):
         self._ready_t = time.time()
         self._ready = False
         B = self.red_stable()
+        if B is not None and self.hit_at is not None and np.linalg.norm(B - self.hit_at) < 0.3:
+            self.wait_reason("the balloon just hit is still there (not attacked again: move it or put a new one)")
+            return False
         if B is not None:
+            self.hit_at = None   # another balloon (or this one moved): fair game
             traj, why, _ = self.plan_dash(self.here(), B)
             if traj is None:
                 self.wait_reason(why)
@@ -194,37 +219,102 @@ class Hunt(Strike):
                 self._ready = True
         return self._ready
 
+    def forward_to_hold(self):
+        """Step 2: from the start point straight to the hold point (pad + 20 cm towards the 46 wall), keeping the
+        heading the drone had on the pad, at the hold height."""
+        self.hold_z = self.standby[2]
+        here = self.here()
+        self.say(f"Forward {np.linalg.norm(self.standby[:2] - here[:2]):.2f} m to the hold point "
+                 f"({self.standby[0]:+.2f}, {self.standby[1]:+.2f}, {self.standby[2]:.2f}) m, heading "
+                 f"{math.degrees(self.p0[3]):.0f} deg (towards the marker 46 wall)")
+        self.track(Quintic(here, self.standby, 0.3, 0.6, **self.qkw()), self.p0[3], "forward", settle=1.0, tol=0.08)
+
     def face_wall(self):
-        """The one turn of the flight: to the fixed heading, holding the standby height, then climb."""
+        """Step 3, the one turn of the flight: to the fixed heading (left, towards the marker 39 wall), holding
+        the height."""
         self.hold_z = self.standby[2]
         e = math.degrees(wrap(self.face - self.pose[4]))
-        self.say(f"Turning {e:+.0f} deg to face the marker 39 wall (heading {math.degrees(self.face):.0f}), "
-                 f"climbing to {self.standby[2]:.2f} m")
+        self.say(f"Turning {e:+.0f} deg ({'left' if e > 0 else 'right'}) to face the marker 39 wall "
+                 f"(heading {math.degrees(self.face):.0f}) at {self.standby[2]:.2f} m")
         self.turn_to(self.face, timeout=8.0)
         self.faced = True
-        up = self.here().copy()
-        up[2] = self.standby[2]
-        self.track(Quintic(self.here(), up, 0.3, 0.6, **self.qkw()), self.face, "climb", settle=0.5, tol=0.08)
 
     def wait_for_red(self):
-        """Go to the standby point and hold it, camera on the wall, until the red balloon is ready (True) or
-        `wait_timeout` s (False). Holding = the tracking controller on a zero-length trajectory, 2 s at a time."""
+        """Hold the hold point, camera on the 39 wall, until the red balloon is ready (True) or `wait_timeout` s
+        (False). Holding = the tracking controller on a zero-length trajectory, 2 s at a time; away from it (after
+        an attack, or a blind return to the pad): a trajectory back to it first."""
         problem = check(Quintic(self.standby, self.standby), self.zone, clearance, self.z_lim)
         if problem:  # every hold would be refused (track returns at once): stop here, do not spin
-            raise Abort(f"standby point ({self.standby[0]:+.2f}, {self.standby[1]:+.2f}) not flyable: {problem}")
+            raise Abort(f"hold point ({self.standby[0]:+.2f}, {self.standby[1]:+.2f}) not flyable: {problem}")
         n = self.visible(self.standby, self.face)[0]
-        self.say(f"Holding in front of marker 39 at ({self.standby[0]:+.2f}, {self.standby[1]:+.2f}, "
-                 f"{self.standby[2]:.2f}) m, {n} markers in view. Waiting for the red balloon (external camera).")
-        self.track(Quintic(self.here(), self.standby, 0.3, 0.6, **self.qkw()), self.face, "to-standby",
-                   settle=1.0, tol=0.08, stop=self.red_ready)
+        self.say(f"Holding at ({self.standby[0]:+.2f}, {self.standby[1]:+.2f}, {self.standby[2]:.2f}) m facing the "
+                 f"marker 39 wall, ~{n} markers in view. Waiting for the red balloon (external camera).")
         t0 = time.time()
         while time.time() - t0 < self.wait_timeout:
             if self.red_ready():
                 return True
-            self.track(Quintic(self.standby, self.standby, **self.qkw()), self.face, "hold",
-                       settle=2.0, tol=0.0, stop=self.red_ready)
+            if self.pose_age() < 0.6 and np.linalg.norm(self.here() - self.standby) > 0.15:
+                self.track(Quintic(self.here(), self.standby, 0.3, 0.6, **self.qkw()), self.face, "to-hold",
+                           settle=1.0, tol=0.08, stop=self.red_ready)
+            else:
+                self.track(Quintic(self.standby, self.standby, **self.qkw()), self.face, "hold",
+                           settle=2.0, tol=0.0, stop=self.red_ready)
         self.say(f"No red balloon in {self.wait_timeout:.0f} s.")
         return False
+
+    # ---------------------------------------------------------------- markers lost
+    def lost_step(self):
+        """One command while the markers are lost (EKF pose older than 0.6 s), whatever the phase:
+        1. the first `lost_search` s: hover, sweeping +-40 deg around the wall heading;
+        2. then back BLIND above the pad, at the hold height: a straight line from the last known position, at the
+           driver's blind speed, heading from the IMU, height from the Tello's altimeter (h, cm above the takeoff
+           point = the floor). The current trajectory is dropped (self.abandon): once the markers are back the
+           mission goes on from where the drone is (back to the hold point);
+        3. above the pad (estimated): turn slowly on the spot until markers come into view.
+        safety() lands after `hunt_lost_timeout` s without markers: then on the pad."""
+        age = self.pose_age()
+        h = self.tel.get("h")
+        z_hold = self.hold_z if self.hold_z is not None else (self.standby[2] if self.standby is not None else 1.5)
+        cz = max(-0.3, min(0.3, 0.8 * (z_hold - h / 100.0))) if isinstance(h, (int, float)) and h > 20 else 0.0
+        if age < self.lost_search or self.pad is None or self.pose is None:
+            self.search_heading(self.search_yaw())
+            return
+        if self.blind is None or self.blind["t_pose"] != self.pose[0]:   # a new loss: plan the way back
+            p = np.array(self.pose[1:3])
+            d = np.array([self.pad["x"], self.pad["y"]]) - p
+            self.blind = {"t_pose": self.pose[0], "t0": time.time(), "d": d, "there": False}
+            self.abandon = True
+            self.say(f"  markers lost for {age:.0f} s: flying back BLIND above the pad, {np.linalg.norm(d):.2f} m from "
+                     f"the last known position ({p[0]:+.2f}, {p[1]:+.2f}), at {z_hold:.2f} m")
+        yaw = self.yaw_estimate()
+        if yaw is None:
+            self.send(cz=cz, blind=True)
+            return
+        d = self.blind["d"]
+        dist = float(np.linalg.norm(d))
+        c, s = math.cos(yaw), math.sin(yaw)
+        bx, by = (c * d[0] + s * d[1]) / max(dist, 1e-6), (-s * d[0] + c * d[1]) / max(dist, 1e-6)
+        k = 1.0 / math.hypot(bx / self.K_body[0], by / self.K_body[1])   # real speed / command in that direction
+        T = dist / (self.blind_u * k)
+        cw = max(-0.3, min(0.3, 0.8 * wrap(self.search_yaw() - yaw)))   # keep the wall heading on the way
+        if time.time() - self.blind["t0"] < T and dist > 0.05:
+            self.send(self.blind_u * bx, self.blind_u * by, cz, cw, blind=True)
+            return
+        if not self.blind["there"]:
+            self.blind["there"] = True
+            self.say("  above the pad (estimated): turning slowly to find the markers")
+        self.send(cz=cz, cw=0.35, blind=True)
+
+    def search_until_found(self, base_yaw, timeout=None):
+        """run()'s search (markers lost outside a trajectory): the same as in track()."""
+        t0 = time.time()
+        while self.pose_age() > 0.3:
+            self.safety()
+            self.lost_step()
+            self.spin(1.0 / RATE)
+            if timeout and time.time() - t0 > timeout:
+                return False
+        return True
 
     def turn_to(self, yaw_t, timeout=6.0):
         """Turn in place HOLDING THE HEIGHT (Nov 19: a plain yaw command let the drone sink 1.79 -> 1.59 m) and
@@ -284,6 +374,7 @@ class Hunt(Strike):
                "closest": closest, "blind": r["frozen"] if r else float("nan"), "moved": moved,
                "rms": r["rms"] if r else float("nan"), "hit": hit, "B": B}
         self.hunts.append(res)
+        self.hit_at = B if hit else None
         self.say(f"  {'HIT' if hit else 'MISSED'}: closest approach {closest * 100:.0f} cm from the balloon centre "
                  f"(contact below ~{contact * 100:.0f} cm), dash {res['t_dash']:.1f} s, "
                  f"{res['t_react']:.1f} s from detection to dash, blind {res['blind']:.1f} s, "
@@ -304,6 +395,9 @@ class Hunt(Strike):
         self.prepare()
         if not self.zone:
             raise Abort("no flight zone (config/flight_zone_band.yaml): the hunt needs the free space")
+        if self.standby is None:
+            raise Abort("takeoff pad unknown (config/home.yaml, tools/set_home.py): no hold point")
+        self.forward_to_hold()
         self.face_wall()
         while self.wait_for_red():
             if self.attack() and not self.repeat:   # an attack refused at the last moment: hold on
