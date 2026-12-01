@@ -30,7 +30,7 @@ from geometry_msgs.msg import Point, TransformStamped
 from rclpy.node import Node
 from sensor_msgs.msg import CameraInfo, Image
 from std_msgs.msg import String
-from tf2_ros import StaticTransformBroadcaster
+from tf2_ros import StaticTransformBroadcaster, TransformBroadcaster
 from visualization_msgs.msg import Marker, MarkerArray
 
 RGB = {"red": (1.0, 0.1, 0.1), "blue": (0.1, 0.3, 1.0)}
@@ -60,6 +60,7 @@ class Balloons(Node):
         # the Logitech camera in the SAME TF tree as the drone: map -> ext_camera_optical (static, from its
         # self-calibration on the wall markers); the Tello camera is map -> base_link -> tello_camera_optical
         self.static_tf = StaticTransformBroadcaster(self)
+        self.tf = TransformBroadcaster(self)   # ext_camera_optical -> balloon_<colour>, while the balloon is seen
         self.cal = None
         try:
             with open(self.cam_file) as f:
@@ -193,8 +194,27 @@ class Balloons(Node):
         """/balloons: the estimates per colour and the diameter the camera assumes."""
         return {**self.estimate(), "diameter": self.diameter}
 
+    def balloon_tfs(self, est):
+        """ext_camera_optical -> balloon_<colour> (position in the camera frame: R^T (P - C)), for the balloons
+        seen right now, so that TF chains map -> ext_camera_optical -> balloon_red (team plan, Dec 1)."""
+        if not self.cal:
+            return
+        R = np.array(self.cal["R_cam_to_map"], float)
+        C = np.array(self.cal["C_map"], float)
+        for c, e in est.items():
+            if e["stale"]:
+                continue
+            p = R.T @ (np.array([e["x"], e["y"], e["z"]]) - C)
+            t = TransformStamped()
+            t.header.stamp, t.header.frame_id = self.get_clock().now().to_msg(), "ext_camera_optical"
+            t.child_frame_id = f"balloon_{c}"
+            t.transform.translation.x, t.transform.translation.y, t.transform.translation.z = map(float, p)
+            t.transform.rotation.w = 1.0
+            self.tf.sendTransform(t)
+
     def publish(self):
         est = self.estimate()
+        self.balloon_tfs(est)
         self.pub.publish(String(data=json.dumps(self.message())))
         ma = MarkerArray()
         for k, c in enumerate(RGB):
