@@ -797,17 +797,26 @@ Argument & Default & Meaning \\
 \textbf{\file{tello.bat}} (double-click on Windows, or \code{.\textbackslash tello.bat hunt} from PowerShell in the
 repository; \code{tello.bat mock} for the fake drone). The settings are at the top: the drone SSID, the dongle
 interface, \code{BALLOON\_D} = 0.216~m (the balloons are always inflated to the short side of a US Letter sheet,
-8.5~in) and \code{CAM}, the Logitech index. Each step prints a numbered line, then a green \code{OK} or a red
-\code{FAIL} with what to check:
+8.5~in), \code{CAM}, the Logitech index, and \code{MAP\_ARGS}, the arguments of the room solve
+(\code{--origin 49 --origin-height 1.95 --size 0.1889}: the same \topic{map} frame as the November 11 map, so the
+flight zone, the scan and the takeoff pad stay valid). Each step prints a numbered line, then a green \code{OK} or a
+red \code{FAIL} with what to check:
 \begin{enumerate}[nosep]
-\item \textbf{Logitech calibration} (hunt only): \code{python tools\textbackslash ext\_camera.py locate}. The
-  camera is fixed but can be bumped, so it is located again on the wall markers at every hunt (a few seconds).
-  \code{locate} exits with code 1 and leaves \file{config/ext\_camera.yaml} unchanged when the markers are on one
-  wall only or the RMS is above 3~px; the launcher then offers \code{R} (retry), \code{C} (continue with the
-  previous calibration) or \code{Q} (quit).
 \item \textbf{Wi-Fi} (not for \code{mock}): connects the USB dongle interface \code{Wi-Fi 2} to SSID
   \code{TELLO-5F897A} with \code{netsh wlan connect}, checking \code{netsh wlan show interfaces} every 3~s, at most 20
   tries (60~s), then a troubleshooting message. The built-in card stays on the internet.
+\item \textbf{Room map, on demand}: ``Map the room again? Y/N'' (N after 30~s). Y prints how to film (drone in the
+  hand, motors off, along every wall 1--2~m away, at least two markers in the image, until the window says
+  ``linked groups: 1''), runs \code{room\_mapper.py capture}, then \code{room\_mapper.py solve} with
+  \code{MAP\_ARGS} (about 5~minutes for 250 images: 315~s on the November 11 capture), which writes \file{config/markers.yaml} and keeps the previous one as
+  \file{markers.yaml.bak\_<time>}. The drone must then be switched off and on (it answers only its first program)
+  and the Wi-Fi step runs again. If capture or solve fails, \code{C} continues with the previous map, \code{Q}
+  quits. Answer Y when markers fell or moved: \code{locate} lists them (``marker 47: 6.4~px off (moved?)'').
+\item \textbf{Logitech calibration} (hunt only): \code{python tools\textbackslash ext\_camera.py locate}, after the
+  room map because it uses it. The camera is fixed but can be bumped, so it is located again on the wall markers
+  at every hunt (a few seconds). \code{locate} exits with code 1 and leaves \file{config/ext\_camera.yaml}
+  unchanged when the markers are on one wall only or the RMS is above 3~px; the launcher then offers \code{R}
+  (retry), \code{C} (continue with the previous calibration) or \code{Q} (quit).
 \item \textbf{Tello camera calibration}: if \file{config/tello\_camera.yaml} is missing, it runs
   \file{tools/calibrate\_camera.py} (checkerboard), before ROS because the Tello answers only its first client.
   It is in the repository, so this step normally just says \code{OK}.

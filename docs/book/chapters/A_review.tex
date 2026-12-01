@@ -106,8 +106,9 @@ become stale.
   Tested on the fake drone with a red decoy appended last to every message and a 24~cm balloon: a centre 0.21~m
   above the band was refused, the contact distance became 0.22~m, the decoy was ignored, hit at 18~cm.
 \item \textbf{A launcher for the test day} (\file{tello.bat}, Section~\ref{sec:tellobat}): numbered steps with
-  \code{OK}/\code{FAIL}; \code{hunt} locates the Logitech on the markers first (retry/continue/quit if it fails),
-  copies the room calibration to WSL and starts \code{tello\_hunt} itself. One balloon size,
+  \code{OK}/\code{FAIL}; after the Wi-Fi it asks whether to map the room again (filming guided, then the solve in
+  the same \topic{map} frame); \code{hunt} then locates the Logitech on the markers (retry/continue/quit if it
+  fails), copies the room calibration to WSL and starts \code{tello\_hunt} itself. One balloon size,
   \code{BALLOON\_D} = 0.216~m (short side of a US Letter sheet). \code{ext\_camera.py locate} refuses to save a
   one-wall or $>3$~px solution (exit code 1) and keeps its last solve consistent.
 \end{enumerate}
