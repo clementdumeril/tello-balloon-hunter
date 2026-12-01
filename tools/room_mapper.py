@@ -118,20 +118,26 @@ def save_calib(path, K, D, size, rms):
     path.write_text(yaml.safe_dump(data, sort_keys=False), encoding="utf-8")
 
 
+TELLO_STATUS = {"temp": 0}   # chip temperature of the drone (C), shown in the capture window
+
+
 def restart_video(t, reader):
-    """New djitellopy video reader after a video drop (the old reader thread dies on a broken stream)."""
-    try:
-        reader.stopped = True
-        reader.container.close()  # frees UDP port 11111
-    except Exception:  # noqa: BLE001
-        pass
+    """After a video drop: streamoff then streamon (a second streamon alone does not wake a stopped encoder),
+    and a new djitellopy reader only if the old thread died. A live reader just waits (no read timeout) and
+    resumes by itself when packets come back; closing it would force a new 5 s keyframe wait."""
+    for c in ("streamoff", "streamon"):
+        try:
+            t.send_command_with_return(c, timeout=5)
+        except Exception as e:  # noqa: BLE001
+            print(f"  {c} failed ({e})")
+        time.sleep(1.0)
+    if reader.worker.is_alive():
+        return reader
     t.background_frame_read = None
     try:
-        t.send_command_without_return("streamon")
-        time.sleep(0.5)
         return t.get_frame_read()
     except Exception as e:  # noqa: BLE001
-        print(f"  video restart failed ({e}), retrying")
+        print(f"  video restart failed ({type(e).__name__}: {e}), retrying")
         return reader
 
 
@@ -148,6 +154,7 @@ def tello_stream():
     if not local_ip.startswith("192.168.10."):
         sys.exit(f"Not on the Tello Wi-Fi (address towards the drone: {local_ip}): connect to TELLO-xxxxxx first.")
     from djitellopy import Tello
+    Tello.FRAME_GRAB_TIMEOUT = 10   # s for a restarted stream to send its first keyframe
     t = Tello()
     try:
         t.connect()
@@ -157,8 +164,8 @@ def tello_stream():
     t.streamon()
     hook = threading.excepthook
     # the old djitellopy reader thread dies with a long av traceback when its stream is restarted: one line instead
-    threading.excepthook = lambda h: (print("  (old video reader closed)") if h.thread and "update_frame"
-                                      in h.thread.name else hook(h))
+    threading.excepthook = lambda h: (print(f"  video reader died: {h.exc_type.__name__}: {h.exc_value}")
+                                      if h.thread and "update_frame" in h.thread.name else hook(h))
     reader = t.get_frame_read()
     last, t_new, lost = None, time.time() + 10.0, 0   # 15 s for the first image, then 5 s between images
     try:
@@ -170,11 +177,15 @@ def tello_stream():
                 if lost > 5:
                     print("No video from the drone after 5 restarts (Wi-Fi? battery?): capture stopped.")
                     return
-                print(f"No video for 5 s: restarting the video stream ({lost}/5). Keep the drone close, "
-                      "do not cover its front.")
+                print(f"No video for 5 s (drone at {TELLO_STATUS['temp']} C): restarting the video stream "
+                      f"({lost}/5). Keep the drone close, hold it by its body; if it is hot, let it cool.")
                 reader = restart_video(t, reader)
                 t_new = time.time() + 5.0   # 10 s for the stream to come back
                 continue
+            try:   # telemetry (UDP 8890, no command sent): a hot idle Tello stops its video
+                TELLO_STATUS["temp"] = t.get_highest_temperature()
+            except Exception:  # noqa: BLE001
+                pass
             f = reader.frame
             # djitellopy starts with a black 400x300 placeholder before the first decoded frame: skip it
             if f is not None and f.shape[:2] == (300, 400) and not f.any():
@@ -263,9 +274,12 @@ def cmd_capture(a):
         groups = connected_groups(seen.keys(), pairs)
         put(view, f"saved {n} frames   markers seen: {len(seen)}   linked groups: {len(groups)} (want 1)", 30, (0, 255, 255))
         put(view, "seen: " + " ".join(f"{i}x{seen[i]}" for i in sorted(seen)), 55, (180, 255, 180), 0.5)
-        todo = [i for i in expected if seen[i] < ENOUGH_VIEWS]
-        put(view, ("STILL TO FILM (" + str(ENOUGH_VIEWS) + "+ views each): " + " ".join(f"{i}x{seen[i]}" for i in todo))
+        todo = [i for i in expected if seen.get(i, 0) < ENOUGH_VIEWS]
+        put(view, ("STILL TO FILM (" + str(ENOUGH_VIEWS) + "+ views each): " + " ".join(f"{i}x{seen.get(i, 0)}" for i in todo))
             if todo else "every marker of the map filmed enough", 80, (80, 80, 255) if todo else (80, 255, 80), 0.5)
+        hot = TELLO_STATUS["temp"]
+        put(view, f"drone {hot} C" + ("  HOT: video may stop, let it cool" if hot >= 85 else ""), 130,
+            (80, 80, 255) if hot >= 85 else (200, 200, 200), 0.5)
         esc_hint = "press Esc AGAIN to stop anyway" if time.time() - esc_t < 3 else "Esc = finish"
         put(view, f"F = floor reference ({floor_saved} taken)   {esc_hint}", 105, (255, 255, 255), 0.5)
         cv2.imshow("room capture", view)
@@ -282,7 +296,7 @@ def cmd_capture(a):
     print(f"{n} frames + {floor_saved} floor frames in {out}. Markers seen: {dict(sorted(seen.items()))}")
     if n == 0:
         sys.exit("No frame with 2+ markers was saved: nothing to map.")
-    todo = [i for i in expected if seen[i] < ENOUGH_VIEWS]
+    todo = [i for i in expected if seen.get(i, 0) < ENOUGH_VIEWS]
     if todo:   # stopped with a double Esc: the user's call (a marker may really be gone from the wall)
         print(f"WARNING: markers {todo} were filmed fewer than {ENOUGH_VIEWS} times: they may be left out of the map.")
     if len(connected_groups(seen.keys(), pairs)) > 1:
