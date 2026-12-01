@@ -128,16 +128,18 @@ def tello_stream():
     print(f"Connected, battery {t.get_battery()} %")
     t.streamon()
     reader = t.get_frame_read()
-    last = None
+    last, t_new = None, time.time() + 10.0   # 15 s for the first image, then 5 s between images
     try:
         while True:
+            if time.time() - t_new > 5.0:
+                sys.exit("No video from the drone for 5 s (Wi-Fi lost? battery?): stopped.")
             f = reader.frame
             # djitellopy starts with a black 400x300 placeholder before the first decoded frame: skip it
             if f is not None and f.shape[:2] == (300, 400) and not f.any():
                 time.sleep(0.01)
                 continue
             if f is not None and f is not last:
-                last = f
+                last, t_new = f, time.time()
                 yield cv2.cvtColor(f, cv2.COLOR_RGB2BGR)
             else:
                 time.sleep(0.005)
@@ -228,8 +230,10 @@ def cmd_capture(a):
             break
     cv2.destroyAllWindows()
     print(f"{n} frames + {floor_saved} floor frames in {out}. Markers seen: {dict(sorted(seen.items()))}")
+    if n == 0:
+        sys.exit("No frame with 2+ markers was saved: nothing to map.")
     if len(connected_groups(seen.keys(), pairs)) > 1:
-        print("WARNING: some markers are never seen together with the others: film the gaps again.")
+        sys.exit("Some markers are never seen together with the others (linked groups > 1): film the gaps again.")
     print(f"Next: python tools/room_mapper.py solve --dir \"{out}\"")
 
 
@@ -350,6 +354,8 @@ def cmd_solve(a):
     if not a.dir and not caps:
         sys.exit("No capture yet: run 'capture' first (menu choice 7).")
     cap = Path(a.dir) if a.dir else caps[-1]
+    if not any(cap.glob("f_*.jpg")):
+        sys.exit(f"{cap} has no frames: film the room again (capture).")
     if a.sim_K:
         f, cx, cy = a.sim_K
         K, D = np.array([[f, 0, cx], [0, f, cy], [0, 0, 1.0]]), np.zeros(5)
@@ -410,8 +416,11 @@ def cmd_solve(a):
             break
     missing = sorted(set(counts) - set(M))
     if missing:
-        print(f"WARNING: markers {missing} could not be linked to the origin (never seen clearly together "
-              f"with already-mapped markers): skipped. Film them again, closer, with a neighbour in view.")
+        msg = (f"markers {missing} could not be linked to the origin (never seen clearly together with "
+               f"already-mapped markers). Film them again, closer, with a neighbour in view.")
+        if not (a.dry_run or a.allow_missing):
+            sys.exit(f"NOT SAVED: {msg} (--allow-missing writes the map without them)")
+        print(f"WARNING: {msg} Skipped.")
     ids = sorted(M)
 
     # ---- initial camera poses for the bundle adjustment
@@ -578,6 +587,7 @@ def main():
     c.add_argument("--min-pairs", type=int, default=2, help="views needed to place a new marker")
     c.add_argument("--ambiguity", type=float, default=3.0, help="min error ratio between the two single-marker poses")
     c.add_argument("--dry-run", action="store_true", help="print the map, do not write markers.yaml")
+    c.add_argument("--allow-missing", action="store_true", help="write the map even if some markers are not linked")
     c.add_argument("--sim-K", type=float, nargs=3, metavar=("F", "CX", "CY"), help="test on simulator images")
     c.add_argument("--floor-from-first", type=int, default=0, help="treat the first N frames as floor frames")
     a = ap.parse_args()

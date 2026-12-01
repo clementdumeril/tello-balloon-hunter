@@ -254,12 +254,16 @@ def cmd_detect(a):
     rec = None
     t_last, fps, t_img, n_img = time.time(), 0.0, 0.0, 0
     stats = {"frames": 0, "colour": {"red": 0, "blue": 0}, "yolo": {"red": 0, "blue": 0}}
+    t_ok = time.time()
     while True:
         ok, img = cap.read()
         if not ok:
-            if live:
+            if live and time.time() - t_ok < 5.0:
                 continue
+            if live:
+                sys.exit("No image from the camera for 5 s (unplugged?): detection stopped.")
             break  # end of the recording
+        t_ok = time.time()
         raw = img.copy()
         if a.record and live:
             if rec is None:

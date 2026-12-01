@@ -1,5 +1,5 @@
-"""Balloon hunt: the drone faces the 47/21/46 corner the whole time; when the external camera sees the RED balloon, it
-flies straight through it, comes back just before it, then lands.
+"""Balloon hunt: the drone holds its position in front of the marker 39 wall, camera on the wall; when the external
+camera sees the RED balloon, it flies straight through it, comes back just before it, then lands.
 
     tello.bat hunt                                            (Windows: Logitech detection + ROS + RViz)
     ros2 run tello_driver tello_hunt                          (WSL, "Tello commands" window; you stay next to it)
@@ -10,21 +10,22 @@ ANY KEY = stop and land. Ctrl+C = land. The driver's guards (zone, ceiling, wall
 Why one fixed heading (Nov 19, after two flights): the first version chose a heading per leg (the most markers in
 view) and turned before each leg. On the real drone a turn made it sink 20 cm and it picked the 44/1/3/28 wall whose
 markers sit at 2.0-2.5 m, above the camera view: it lost its position. Now:
-1. FACE THE CORNER. After takeoff ONE turn to `face_yaw_deg` (-135, Nov 24: the camera looks at the corner of the
-   y = 0 wall, markers 49, 21, 22, 47, 12, and the x = -1.25 wall, markers 46, 17, 23, 24; -90 = the y = 0 wall
-   alone, the Nov 20 version, fewer markers in view), holding the height, then the heading never changes: every
-   move is a pure translation, the camera always sees the same markers, no blind turn.
-2. PATROL at `patrol_z` (2.08 m) at `patrol_v`, a loop of 4 points of the flight zone where the camera sees at least
-   `enough_markers` markers (computed from the map), between y = `y_near` and y = `y_far`.
+1. FACE THE WALL. After takeoff ONE turn to `face_yaw_deg` (-90: the camera looks at the y = 0 wall, markers 49,
+   21, 22, 12, 11, 9, 39, 47, 41), holding the height, then the heading never changes: every move is a pure
+   translation, the camera always sees the same markers, no blind turn.
+2. HOLD in front of marker 39: the standby point (`standby_x`, `standby_y`, `standby_z`) = (-0.20, 2.00, 2.08), 2 m
+   from the wall, where the camera sees 9 markers (39 included: it is low, 1.55 m, and seen only from ~2 m away).
+   The drone stabilises there (the tracking controller on a zero-length trajectory: P + I on the EKF position) and
+   waits for the balloon, `wait_timeout` s at most. (Nov 30: replaces the patrol of 4 points, at the team's request.)
 3. TRIGGER. The red balloon (/balloons, external camera) must be fresh, stable for `confirm` s (spread < 15 cm),
    within reach (centre at most `z_reach` from the flight band, a free point close enough to touch it) and the blue
-   balloon, if known, not within `blue_clear` of the line. Otherwise the patrol goes on and says why every 3 s.
+   balloon, if known, not within `blue_clear` of the line. Otherwise the drone keeps holding and says why every 3 s.
 4. DASH. Stop, re-read the balloon, one minimum-jerk trajectory (v_max, a_max) aimed `through` m BEYOND its centre
    (the cage touches it while still fast), same heading. Model feedforward per body axis (forward 0.66, left 0.83)
    + P on the EKF; if the pose is lost the reference freezes and the drone hovers (reported as "blind").
 5. BACK BEFORE THE BALLOON: back along the same line to `before` m before the balloon centre (on the side it came
-   from), hover `hold` s there (the external camera says whether the balloon moved = hit), then patrol again
-   (repeat:=true) or fly back above the pad and land.
+   from), hover `hold` s there (the external camera says whether the balloon moved = hit), then back to the standby
+   point (repeat:=true) or fly back above the pad and land.
 """
 import csv
 import json
@@ -50,11 +51,10 @@ class Hunt(Strike):
     def __init__(self):
         super().__init__()
         p = self.declare_parameter
-        self.face = math.radians(p("face_yaw_deg", -135.0).value)  # heading kept all along: the 47/21/46 corner
+        self.face = math.radians(p("face_yaw_deg", -90.0).value)  # heading kept all along: the marker 39 wall
         self.balloon_r = p("diameter", 0.20).value / 2.0          # contact when centres < CAGE_R + balloon_r
         # (replaced by the diameter the external camera assumes, sent in /balloons: one value for both)
-        self.patrol_v = p("patrol_v", 0.4).value
-        self.patrol_timeout = p("patrol_timeout", 180.0).value  # s of patrol without a red balloon: land
+        self.wait_timeout = p("wait_timeout", 180.0).value      # s holding without a red balloon: land
         self.confirm = p("confirm", 1.0).value                   # s the red balloon must be stable
         self.through = p("through", 0.25).value                  # m aimed beyond the balloon centre
         self.before = p("before", 0.5).value                     # m before the balloon centre, after the hit
@@ -62,12 +62,12 @@ class Hunt(Strike):
         self.z_reach_p = p("z_reach", -1.0).value  # balloon centre this far from the band: reachable (< 0: from contact)
         self.blue_clear = p("blue_clear", 0.5).value
         self.repeat = p("repeat", False).value
-        self.patrol_z = min(p("patrol_z", 2.08).value, self.z_lim[1] - 0.05)   # height of marker 35
-        self.y_near, self.y_far = p("y_near", 0.9).value, p("y_far", 2.4).value  # patrol band in y (49 wall: y = 0)
+        # where the drone waits: in front of marker 39 (x = -0.20), 2 m from its wall, at the height of marker 35
+        self.standby = np.array([p("standby_x", -0.20).value, p("standby_y", 2.00).value,
+                                 min(p("standby_z", 2.08).value, self.z_lim[1] - 0.05)])
         # vertical: only the markers well inside the image count (the ones near the top/bottom edge are often missed)
         self.hfov, self.vfov = math.radians(p("cam_hfov_deg", 60.0).value), math.radians(p("cam_vfov_deg", 30.0).value)
         self.see_max = p("see_max", 3.5).value                   # m: markers farther than that are not detected
-        self.enough = p("enough_markers", 3).value
         self.hold_z = None                                       # height held during the turn
         self.faced = False                                       # True once turned to `face`: searches keep it
         self.K_body = (M.K_X, M.K_Y)
@@ -178,30 +178,7 @@ class Hunt(Strike):
     def qkw(self):
         return {"u_max": self.u_max, "tau": self.tau, "K": min(self.K_body)}
 
-    # ---------------------------------------------------------------- patrol
-    def patrol_points(self):
-        """4 corners of the part of the flight zone between y = y_near and y = y_far, each pulled towards the
-        middle until it has room and the camera (fixed heading) sees `enough_markers` markers from it."""
-        f = self.zone
-        z = self.patrol_z
-        x0, x1 = f["x_min"], f["x_max"]
-        y0, y1 = max(f["y_min"], self.y_near), min(f["y_max"], self.y_far)
-        c = np.array([(x0 + x1) / 2, (y0 + y1) / 2])
-        pts = []
-        for cx, cy in ((x0, y0), (x1, y0), (x1, y1), (x0, y1)):
-            best = None
-            for s in np.linspace(0.0, 1.0, 41):
-                q = np.array([cx, cy]) + s * (c - np.array([cx, cy]))
-                n, near = self.visible(np.array([q[0], q[1], z]), self.face)
-                if self.roomy(q[0], q[1], 0.30) and n >= self.enough:
-                    best = (q, n)
-                    break
-            if best is not None:
-                pts.append((np.array([best[0][0], best[0][1], z]), best[1]))
-        if not pts:  # the camera sees too few markers anywhere: patrol around the middle anyway
-            pts = [(np.array([c[0], c[1], z]), self.visible(np.array([c[0], c[1], z]), self.face)[0])]
-        return pts
-
+    # ---------------------------------------------------------------- waiting in front of the wall
     def red_ready(self):
         """Balloon stable and reachable? Evaluated at most 5 times a second (it plans a trajectory)."""
         if time.time() - self._ready_t < 0.2:
@@ -218,33 +195,35 @@ class Hunt(Strike):
         return self._ready
 
     def face_wall(self):
-        """The one turn of the flight: to the fixed heading, holding the patrol height."""
-        self.hold_z = self.patrol_z
+        """The one turn of the flight: to the fixed heading, holding the standby height, then climb."""
+        self.hold_z = self.standby[2]
         e = math.degrees(wrap(self.face - self.pose[4]))
-        self.say(f"Turning {e:+.0f} deg to face the 47/21/46 corner (heading {math.degrees(self.face):.0f}), "
-                 f"climbing to {self.patrol_z:.2f} m")
+        self.say(f"Turning {e:+.0f} deg to face the marker 39 wall (heading {math.degrees(self.face):.0f}), "
+                 f"climbing to {self.standby[2]:.2f} m")
         self.turn_to(self.face, timeout=8.0)
         self.faced = True
         up = self.here().copy()
-        up[2] = self.patrol_z
+        up[2] = self.standby[2]
         self.track(Quintic(self.here(), up, 0.3, 0.6, **self.qkw()), self.face, "climb", settle=0.5, tol=0.08)
 
-    def patrol_until_red(self):
-        pts = self.patrol_points()
-        self.say("Patrol (fixed heading, no turn): " +
-                 " -> ".join(f"({p[0]:+.2f}, {p[1]:+.2f}) {n} markers" for p, n in pts) +
-                 f" at {self.patrol_z:.2f} m, {self.patrol_v} m/s. Waiting for the red balloon (external camera).")
-        t0, k = time.time(), 0
-        while time.time() - t0 < self.patrol_timeout:
+    def wait_for_red(self):
+        """Go to the standby point and hold it, camera on the wall, until the red balloon is ready (True) or
+        `wait_timeout` s (False). Holding = the tracking controller on a zero-length trajectory, 2 s at a time."""
+        problem = check(Quintic(self.standby, self.standby), self.zone, clearance, self.z_lim)
+        if problem:  # every hold would be refused (track returns at once): stop here, do not spin
+            raise Abort(f"standby point ({self.standby[0]:+.2f}, {self.standby[1]:+.2f}) not flyable: {problem}")
+        n = self.visible(self.standby, self.face)[0]
+        self.say(f"Holding in front of marker 39 at ({self.standby[0]:+.2f}, {self.standby[1]:+.2f}, "
+                 f"{self.standby[2]:.2f}) m, {n} markers in view. Waiting for the red balloon (external camera).")
+        self.track(Quintic(self.here(), self.standby, 0.3, 0.6, **self.qkw()), self.face, "to-standby",
+                   settle=1.0, tol=0.08, stop=self.red_ready)
+        t0 = time.time()
+        while time.time() - t0 < self.wait_timeout:
             if self.red_ready():
                 return True
-            dst = pts[k % len(pts)][0]
-            self.track(Quintic(self.here(), dst, self.patrol_v, 0.6, **self.qkw()), self.face, "patrol",
-                       settle=0.5, tol=0.15, stop=self.red_ready)
-            if len(pts) == 1:
-                self.run(0.5, lambda: self.send())
-            k += 1
-        self.say(f"No red balloon in {self.patrol_timeout:.0f} s.")
+            self.track(Quintic(self.standby, self.standby, **self.qkw()), self.face, "hold",
+                       settle=2.0, tol=0.0, stop=self.red_ready)
+        self.say(f"No red balloon in {self.wait_timeout:.0f} s.")
         return False
 
     def turn_to(self, yaw_t, timeout=6.0):
@@ -274,7 +253,7 @@ class Hunt(Strike):
         B = self.red_stable()
         if B is None:
             return False
-        self.run(0.2, lambda: self.send())  # stop the patrol leg
+        self.run(0.2, lambda: self.send())  # stop the hold
         B2 = self.red_now()                   # aim at where the balloon is NOW (if it moved a little)
         if B2 is not None and 0.03 < np.linalg.norm(B2 - B) < 0.4:
             B = B2
@@ -326,8 +305,8 @@ class Hunt(Strike):
         if not self.zone:
             raise Abort("no flight zone (config/flight_zone_band.yaml): the hunt needs the free space")
         self.face_wall()
-        while self.patrol_until_red():
-            if self.attack() and not self.repeat:   # an attack refused at the last moment: patrol on
+        while self.wait_for_red():
+            if self.attack() and not self.repeat:   # an attack refused at the last moment: hold on
                 break
         self.summary()
         self.return_home()

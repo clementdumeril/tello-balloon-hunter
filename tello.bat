@@ -159,7 +159,8 @@ rem ---------------------------------------------------------------- 7. the ball
 set /a S+=1
 start "Balloons - Logitech camera (Esc stops it)" cmd /k python tools\ext_camera.py detect --cam %CAM% --method colour --diameter %BALLOON_D%
 echo %OK% [%S%/%STEPS%] balloon detection started  (balloon %BALLOON_D% m)
-timeout /t 8 /nobreak >nul
+echo %GO% waiting 15 s for the driver to reach the drone, then the hunt window opens ...
+timeout /t 15 /nobreak >nul
 start "Tello hunt - ENTER takes off, any key lands" wsl.exe bash -c "%ROS_ENV% && cd %WS% && ros2 run tello_driver tello_hunt; echo; exec bash"
 echo.
 echo %B%  Ready.%N% In RViz, check that the red sphere sits on the real balloon, then press ENTER in the
