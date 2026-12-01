@@ -1,58 +1,135 @@
 @echo off
-rem Double-click: connects the USB Wi-Fi dongle to the Tello, then starts ROS (driver, localizer, EKF, RViz) in WSL
-rem and opens a second window ready for the commands (teleop, missions).
-rem   tello.bat          real drone (switch it on first: LED blinking yellow)
-rem   tello.bat mock     fake drone, no Wi-Fi needed
-rem   tello.bat hunt     real drone + the Logitech balloon detection (Windows window), for tello_hunt
+rem Tello Balloon Hunter launcher (double-click, or from PowerShell in the repo folder: .\tello.bat hunt)
+rem   tello.bat          real drone: Wi-Fi, ROS (driver, localizer, EKF, RViz), a window for the commands
+rem   tello.bat hunt     the balloon hunt: Logitech calibration on the markers, Wi-Fi, ROS, balloon detection, tello_hunt
+rem   tello.bat mock     fake drone, no Wi-Fi, no camera
+rem Written with goto and no "( ... )" blocks on purpose: a ")" in a message inside a block ends the block early
+rem (that is how the balloon detection silently never started on Nov 19).
 setlocal EnableDelayedExpansion
+cd /d "%~dp0"
 
-rem ---- your drone and your Wi-Fi dongle (netsh wlan show interfaces)
+rem ---------------------------------------------------------------- settings
 set "TELLO_SSID=TELLO-5F897A"
 set "TELLO_IF=Wi-Fi 2"
+rem the balloon: always the same size, the short side of a US Letter sheet (8.5 in = 21.6 cm)
+set "BALLOON_D=0.216"
+rem the Logitech camera index (python tools\ext_camera.py list)
+set "CAM=1"
+set "WS=~/tello_ws/src/tello-balloon-hunter"
+set "ROS_ENV=source /opt/ros/jazzy/setup.bash && source ~/tello_ws/install/setup.bash && source %WS%/scripts/wsl/ros_env.sh"
 
-set "ROS_ENV=source /opt/ros/jazzy/setup.bash && source ~/tello_ws/install/setup.bash && source ~/tello_ws/src/tello-balloon-hunter/scripts/wsl/ros_env.sh"
+rem ---------------------------------------------------------------- colours
+for /f %%e in ('echo prompt $E^| cmd') do set "E=%%e"
+set "OK=%E%[92m  OK  %E%[0m"
+set "KO=%E%[91m FAIL %E%[0m"
+set "GO=%E%[96m ...  %E%[0m"
+set "B=%E%[1m"
+set "N=%E%[0m"
+
+set "MODE=%~1"
+if "%MODE%"=="" set "MODE=real"
 set "LAUNCH_ARGS="
+set "STEPS=4"
+if /i "%MODE%"=="hunt" set "STEPS=6"
+if /i "%MODE%"=="hunt" set "LAUNCH_ARGS=min_wall:=0.4"
+if /i "%MODE%"=="mock" set "LAUNCH_ARGS=mock:=true"
+if /i "%MODE%"=="mock" set "STEPS=1"
+set /a S=0
 
-if /i "%~1"=="mock" (
-    set "LAUNCH_ARGS=mock:=true"
-    goto start_ros
-)
-rem hunt: the external camera sees the balloons and sends them to ROS, UDP 9870; Esc in its window stops it.
-rem No parentheses block here: a ")" in a comment inside one closed it early and the camera never started (Nov 19).
-if /i not "%~1"=="hunt" goto no_cam
-echo Starting the balloon detection on the Logitech camera ...
-rem colour detection only: ~15 fps instead of ~5 with YOLO (which found nothing on Nov 19); balloon ~20 cm wide
-start "Balloons - Logitech camera" /d "%~dp0." cmd /k python tools\ext_camera.py detect --method colour --diameter 0.20
-rem the hunt may fly with the cage 30 cm from the 49 wall: wall guard at 0.4 m instead of 0.7
-set "LAUNCH_ARGS=min_wall:=0.4"
-:no_cam
+cls
+echo.
+echo %B%  ==============================================%N%
+echo %B%     TELLO BALLOON HUNTER   -   mode: %MODE%%N%
+echo %B%  ==============================================%N%
+echo.
 
-rem ---- 1. Wi-Fi: the dongle on the Tello (the built-in card stays on the internet)
-echo Connecting "%TELLO_IF%" to %TELLO_SSID% ... (drone ON, LED blinking yellow)
+if /i "%MODE%"=="mock" goto start_ros
+if /i not "%MODE%"=="hunt" goto wifi
+
+rem ---------------------------------------------------------------- 1. Logitech: where is it in the room?
+:logitech
+set /a S+=1
+echo %GO% [%S%/%STEPS%] Logitech camera: calibration on the wall markers  (nothing in front of the camera)
+python tools\ext_camera.py locate --cam %CAM%
+if not errorlevel 1 goto logitech_ok
+echo %KO% the Logitech calibration failed (see above: camera unplugged? wrong index CAM=%CAM%? too few markers?)
+choice /c RCQ /n /m "         R = retry,  C = continue with the previous calibration,  Q = quit : "
+if errorlevel 3 exit /b 1
+if errorlevel 2 goto logitech_kept
+goto logitech
+:logitech_ok
+echo %OK% Logitech calibrated   (check image: logs\ext_camera_locate.jpg, green squares on the markers)
+goto wifi
+:logitech_kept
+echo %OK% Logitech: previous calibration kept
+
+rem ---------------------------------------------------------------- 2. Wi-Fi: the USB dongle on the Tello
+:wifi
+set /a S+=1
+echo %GO% [%S%/%STEPS%] Wi-Fi: "%TELLO_IF%" to %TELLO_SSID%  (drone ON, LED blinking yellow)
 set /a tries=0
 :wifi_wait
 netsh wlan show interfaces | findstr /C:": %TELLO_SSID%" >nul && goto wifi_ok
 netsh wlan connect name="%TELLO_SSID%" interface="%TELLO_IF%" >nul 2>&1
 timeout /t 3 /nobreak >nul
 set /a tries+=1
-if !tries! geq 20 (
-    echo.
-    echo No connection to %TELLO_SSID% after 60 s.
-    echo  - Is the drone on, LED blinking yellow?  Switch it off and on again.
-    echo  - Is the dongle plugged in?  Its name must be "%TELLO_IF%" ^(netsh wlan show interfaces^).
-    pause
-    exit /b 1
-)
-goto wifi_wait
+if !tries! lss 20 goto wifi_wait
+echo %KO% no connection to %TELLO_SSID% after 60 s
+echo          - is the drone on, LED blinking yellow?  switch it off and on again
+echo          - is the dongle plugged in?  its name must be "%TELLO_IF%": netsh wlan show interfaces
+pause
+exit /b 1
 :wifi_ok
-echo Connected to %TELLO_SSID%.
+echo %OK% connected to %TELLO_SSID%
 
+rem ---------------------------------------------------------------- 3. the Tello camera calibration, once
+set /a S+=1
+if exist config\tello_camera.yaml goto tello_cal_ok
+echo %GO% [%S%/%STEPS%] Tello camera: no calibration yet, the checkerboard tool opens  (docs\print\checkerboard_A4.pdf)
+python tools\calibrate_camera.py
+if exist config\tello_camera.yaml goto tello_cal_ok
+echo %KO% no Tello camera calibration: the positions would be wrong. Run it again: python tools\calibrate_camera.py
+pause
+exit /b 1
+:tello_cal_ok
+echo %OK% [%S%/%STEPS%] Tello camera calibration: config\tello_camera.yaml
+
+rem ---------------------------------------------------------------- 4. the room calibration, Windows -> WSL
+set /a S+=1
+for /f "delims=" %%p in ('wsl.exe wslpath -a "%~dp0config"') do set "WCFG=%%p"
+wsl.exe bash -c "cp '%WCFG%/markers.yaml' '%WCFG%/ext_camera.yaml' %WS%/config/"
+if errorlevel 1 goto sync_ko
+echo %OK% [%S%/%STEPS%] marker map and Logitech calibration copied to WSL
+goto start_ros
+:sync_ko
+echo %KO% could not copy config\markers.yaml and config\ext_camera.yaml to WSL (%WS%/config)
+pause
+exit /b 1
+
+rem ---------------------------------------------------------------- 5. ROS
 :start_ros
-rem ---- 2. ROS: driver + localizer + EKF + RViz (band mode, climbs to 1.92 m after takeoff)
-echo Starting ROS %LAUNCH_ARGS% ...
+set /a S+=1
+echo %GO% [%S%/%STEPS%] ROS: driver, localizer, EKF, balloons, RViz  %LAUNCH_ARGS%
 start "Tello ROS - Ctrl+C here lands and stops everything" wsl.exe bash -c "%ROS_ENV% && ros2 launch tello_driver real.launch.py %LAUNCH_ARGS%; echo; read -p 'ROS stopped. Press ENTER to close.'"
+echo %OK% ROS window opened  (Ctrl+C in it lands the drone and stops everything)
+if /i not "%MODE%"=="hunt" goto commands
 
-rem ---- 3. A ready terminal for the commands
+rem ---------------------------------------------------------------- 6. the balloon detection and the hunt
+set /a S+=1
+start "Balloons - Logitech camera (Esc stops it)" cmd /k python tools\ext_camera.py detect --cam %CAM% --method colour --diameter %BALLOON_D%
+echo %OK% [%S%/%STEPS%] balloon detection started  (balloon %BALLOON_D% m)
 timeout /t 8 /nobreak >nul
-start "Tello commands" wsl.exe bash -c "%ROS_ENV% && cd ~/tello_ws/src/tello-balloon-hunter && echo && echo '  ros2 run tello_driver tello_teleop          fly by hand (t take off, g land)' && echo '  ros2 run tello_driver tello_goto 49 35      mission: in front of 49, then 35' && echo '  ros2 run tello_driver tello_hunt            patrol, then hit the red balloon (tello.bat hunt)' && echo '  python3 tools/flight_report.py --band 1.7 2.0   after the flight' && echo && exec bash"
+start "Tello hunt - ENTER takes off, any key lands" wsl.exe bash -c "%ROS_ENV% && cd %WS% && ros2 run tello_driver tello_hunt; echo; exec bash"
+echo.
+echo %B%  Ready.%N% In RViz, check that the red sphere sits on the real balloon, then press ENTER in the
+echo  "Tello hunt" window to take off. Any key in that window lands the drone.
+echo.
+goto end
+
+rem ---------------------------------------------------------------- a window for the commands
+:commands
+timeout /t 8 /nobreak >nul
+start "Tello commands" wsl.exe bash -c "%ROS_ENV% && cd %WS% && echo && echo '  ros2 run tello_driver tello_teleop          fly by hand (t take off, g land)' && echo '  ros2 run tello_driver tello_goto 49 35      mission: in front of 49, then 35' && echo '  ros2 run tello_driver tello_hunt            the balloon hunt (better: tello.bat hunt)' && echo '  python3 tools/flight_report.py --band 1.7 2.15   after the flight' && echo && exec bash"
+echo %OK% commands window opened
+:end
 endlocal

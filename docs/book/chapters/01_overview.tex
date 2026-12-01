@@ -256,9 +256,10 @@ ros2 run tello_driver tello_teleop
 ros2 run tello_driver tello_hunt       # the balloon hunt (after "tello.bat hunt")
 \end{lstlisting}
 Or double-click \file{tello.bat} on Windows, which connects the Wi-Fi dongle to the drone and opens both terminals.
-For the hunt, run \code{tello.bat hunt} from a Windows terminal: it also opens the Logitech detection window
-(\code{tools/ext\_camera.py detect --method colour --diameter 0.20}) and launches ROS with \code{min\_wall:=0.4};
-then type \code{ros2 run tello\_driver tello\_hunt} in the ``Tello commands'' window.
+For the hunt, run \code{.\textbackslash tello.bat hunt} from a Windows terminal in the repository: it locates the
+Logitech on the wall markers, connects the Wi-Fi, copies the room calibration to WSL, starts ROS with
+\code{min\_wall:=0.4}, the Logitech detection and \code{tello\_hunt}, which waits for ENTER to take off
+(Section~\ref{sec:tellobat}).
 
 \section{Code conventions}\label{sec:conventions}
 

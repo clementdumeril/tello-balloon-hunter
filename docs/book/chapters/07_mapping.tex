@@ -793,23 +793,39 @@ Argument & Default & Meaning \\
 
 \subsection{\texorpdfstring{\file{tello.bat}}{tello.bat} and \texorpdfstring{\file{scripts/wsl/}}{scripts/wsl}}
 
-\textbf{\file{tello.bat}} (double-click on Windows; \code{tello.bat mock} for the fake drone; \code{tello.bat hunt}
-for the balloon hunt):
+\label{sec:tellobat}
+\textbf{\file{tello.bat}} (double-click on Windows, or \code{.\textbackslash tello.bat hunt} from PowerShell in the
+repository; \code{tello.bat mock} for the fake drone). The settings are at the top: the drone SSID, the dongle
+interface, \code{BALLOON\_D} = 0.216~m (the balloons are always inflated to the short side of a US Letter sheet,
+8.5~in) and \code{CAM}, the Logitech index. Each step prints a numbered line, then a green \code{OK} or a red
+\code{FAIL} with what to check:
 \begin{enumerate}[nosep]
-\item Hunt only: opens a Windows window ``Balloons - Logitech camera'' in the repository running
-  \code{python tools\textbackslash ext\_camera.py detect --method colour --diameter 0.20} (Esc in it stops the
-  detection), and sets \code{LAUNCH\_ARGS=min\_wall:=0.4}. This step is a \code{goto} over plain lines, not an
-  \code{if (...) ( ... )} block: on November 19 a ``\code{)}'' inside a \code{rem} comment in such a block closed
-  it early and the camera window never started (Chapter~\ref{ch:balloons}).
-\item Wi-Fi (skipped for \code{mock}): connects the USB dongle interface \code{Wi-Fi 2} to SSID
+\item \textbf{Logitech calibration} (hunt only): \code{python tools\textbackslash ext\_camera.py locate}. The
+  camera is fixed but can be bumped, so it is located again on the wall markers at every hunt (a few seconds).
+  \code{locate} exits with code 1 and leaves \file{config/ext\_camera.yaml} unchanged when the markers are on one
+  wall only or the RMS is above 3~px; the launcher then offers \code{R} (retry), \code{C} (continue with the
+  previous calibration) or \code{Q} (quit).
+\item \textbf{Wi-Fi} (not for \code{mock}): connects the USB dongle interface \code{Wi-Fi 2} to SSID
   \code{TELLO-5F897A} with \code{netsh wlan connect}, checking \code{netsh wlan show interfaces} every 3~s, at most 20
   tries (60~s), then a troubleshooting message. The built-in card stays on the internet.
-\item ROS: a new window runs, in WSL, \code{source /opt/ros/jazzy/setup.bash}, the workspace, \file{ros\_env.sh},
-  then \code{ros2 launch tello\_driver real.launch.py} with \code{mock:=true} or \code{min\_wall:=0.4} (hunt); the
-  window title reminds that Ctrl+C there lands and stops everything.
-\item After 8~s, a second WSL window with the same environment, in the repository, printing the usual commands
-  (teleop, \code{tello\_goto 49 35}, \code{tello\_hunt}, \code{flight\_report.py --band 1.7 2.0}).
+\item \textbf{Tello camera calibration}: if \file{config/tello\_camera.yaml} is missing, it runs
+  \file{tools/calibrate\_camera.py} (checkerboard), before ROS because the Tello answers only its first client.
+  It is in the repository, so this step normally just says \code{OK}.
+\item \textbf{Room calibration to WSL}: copies \file{config/markers.yaml} and \file{config/ext\_camera.yaml} of the
+  Windows repository (where the mapping and \code{locate} write them) into the WSL clone that ROS reads
+  (\code{wslpath} converts the path). One source of truth: the Windows side.
+\item \textbf{ROS}: a new window runs, in WSL, \code{source /opt/ros/jazzy/setup.bash}, the workspace,
+  \file{ros\_env.sh}, then \code{ros2 launch tello\_driver real.launch.py} with \code{mock:=true} or
+  \code{min\_wall:=0.4} (hunt); the window title reminds that Ctrl+C there lands and stops everything.
+\item \textbf{Hunt}: a Windows window runs \code{ext\_camera.py detect --method colour --diameter 0.216} (Esc stops
+  it); after 8~s a WSL window runs \code{ros2 run tello\_driver tello\_hunt}, which waits for ENTER to take off.
+  Outside the hunt, that window only prints the usual commands (teleop, \code{tello\_goto 49 35},
+  \code{flight\_report.py --band 1.7 2.15}).
 \end{enumerate}
+The file uses \code{goto} and labels, never an \code{if (...) ( ... )} block: on November 19 a ``\code{)}''
+inside a \code{rem} comment in such a block closed it early and the camera window never started
+(Chapter~\ref{ch:balloons}). The colours are ANSI escape codes (\code{ESC} obtained with
+\code{prompt \$E}).
 
 \textbf{\file{scripts/wsl/ros\_env.sh}} exports the same three variables as \code{LOCAL\_ROS\_ENV}, so that command-line
 tools (\code{ros2 topic echo} \dots) in another terminal join the same local-only DDS domain as the launched

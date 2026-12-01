@@ -88,7 +88,7 @@ def solve(seen, markers, size, drop_max=4):
     """Intrinsics + pose from the non-planar marker corners; drop the worst marker while it is an outlier."""
     ids = [i for i in seen if i in markers]
     w, h = size
-    for _ in range(drop_max + 1):
+    for k in range(drop_max + 1):
         if len(ids) < 4:
             raise SystemExit(f"only {len(ids)} known markers in view: need 4+ on 2+ walls")
         obj = np.vstack([markers[i].corners_map() for i in ids]).astype(np.float32)
@@ -100,8 +100,8 @@ def solve(seen, markers, size, drop_max=4):
         proj, _ = cv2.projectPoints(obj, rv[0], tv[0], K, D)
         err = np.linalg.norm(proj.reshape(-1, 2) - img, axis=1).reshape(-1, 4).mean(axis=1)
         worst = int(np.argmax(err))
-        if err[worst] < max(3.0, 3 * np.median(err)):
-            break
+        if err[worst] < max(3.0, 3 * np.median(err)) or k == drop_max:
+            break  # good, or no drop left: keep this solve (its ids, K, pose and errors agree)
         print(f"  marker {ids[worst]}: {err[worst]:.1f} px off (moved?): dropped")
         ids.pop(worst)
     normals = {tuple(np.round(markers[i].R[:, 2])) for i in ids}
@@ -126,8 +126,10 @@ def cmd_locate(a):
           f"(HFOV {fov:.0f} deg), k1 {s['D'][0]:+.3f}")
     print(f"camera at ({s['C'][0]:+.2f}, {s['C'][1]:+.2f}, {s['C'][2]:.2f}) m, looking "
           f"{math.degrees(math.atan2(look[1], look[0])):+.0f} deg, pitch {math.degrees(math.asin(look[2])):+.0f} deg")
-    if s["walls"] < 2:
-        print("WARNING: markers on one wall only: the focal length is poorly determined (plane). Turn the camera.")
+    if s["walls"] < 2 or s["rms"] > a.max_rms:
+        why = "markers on one wall only (focal length undetermined)" if s["walls"] < 2 else f"RMS above {a.max_rms} px"
+        print(f"NOT SAVED: {why}. Turn the camera so it sees markers on 2 walls; {CALIB_OUT.name} is unchanged.")
+        raise SystemExit(1)
     out = {"image_size": [w, h], "K": s["K"].round(3).tolist(), "D": s["D"].round(5).tolist(),
            "R_cam_to_map": s["R"].T.round(6).tolist(), "C_map": s["C"].round(4).tolist(),
            "rms_px": round(float(s["rms"]), 3), "markers": s["ids"],
@@ -332,6 +334,7 @@ def main():
     p = sub.add_parser("locate")
     p.add_argument("--cam", type=int, default=1)
     p.add_argument("--frames", type=int, default=30)
+    p.add_argument("--max-rms", type=float, default=3.0, help="worse than this (px): not saved, exit code 1")
     p.add_argument("--no-show", action="store_true")
     p = sub.add_parser("detect")
     p.add_argument("--cam", type=int, default=1)

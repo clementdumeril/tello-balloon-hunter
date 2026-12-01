@@ -40,7 +40,7 @@ positions without any calibration between the cameras.
 \begin{lstlisting}[language=bash]
 python tools/ext_camera.py list               # which index is which camera
 python tools/ext_camera.py locate --cam 1     # intrinsics + pose in map
-python tools/ext_camera.py detect --cam 1 --method colour --diameter 0.20
+python tools/ext_camera.py detect --cam 1 --method colour --diameter 0.216
 python tools/ext_camera.py detect --source logs/balloons/rec_<time>.mp4   # replay
 \end{lstlisting}
 
@@ -67,14 +67,16 @@ starting from $f = w = 1280$~px ($\approx 53^\circ$ horizontal field of view) an
 aspect ratio fixed, no tangential distortion and $k_3 = 0$: unknowns $f$, $c_x$, $c_y$, $k_1$, $k_2$, $R$, $\mathbf t$.
 Then, per marker, the mean reprojection error of its four corners $e_i$. If the worst one exceeds
 $\max(3\text{ px}, 3\operatorname{median}_i e_i)$, that marker is dropped (it moved since the mapping) and the
-problem is solved again, at most \code{drop\_max} = 4 times. The camera centre is $\mathbf C = -R^\top\mathbf t$.
+problem is solved again, at most \code{drop\_max} = 4 times (after the fourth drop the last solve is kept as it
+is: its markers, $K$, pose and errors always agree). The camera centre is $\mathbf C = -R^\top\mathbf t$.
 It also counts the walls: the number of distinct rounded marker normals.
 
 \func{cmd\_locate}{(a) -> None}
 Runs the two functions above, prints the RMS, $f$, the horizontal field of view
 $2\operatorname{atan}(w/2f)$, $k_1$, the camera position and where it looks (optical axis
-$R^\top(0,0,1)^\top$ in \topic{map}: yaw and pitch), and warns if all markers are on one wall (a plane: the focal
-length is then poorly determined). Writes \file{config/ext\_camera.yaml}:
+$R^\top(0,0,1)^\top$ in \topic{map}: yaw and pitch). If all markers are on one wall (a plane: the focal length
+is then undetermined) or the RMS is above \code{--max-rms} (3~px), it saves nothing and exits with code 1, so
+that \file{tello.bat hunt} can stop and offer a retry. Otherwise it writes \file{config/ext\_camera.yaml}:
 \code{image\_size}, \code{K}, \code{D}, \code{R\_cam\_to\_map} $= R^\top$ (the camera axes, as columns, in
 \topic{map}), \code{C\_map} $=\mathbf C$, \code{rms\_px}, the marker ids used, a time stamp. Unless
 \code{--no-show}, it saves \file{logs/ext\_camera\_locate.jpg} with the map markers re-projected in green by the
@@ -117,7 +119,7 @@ height, $w_{\text{px}}$, and the distance along the ray comes from similar trian
 $$
 d = \frac{f\,D}{w_{\text{px}}}, \qquad \mathbf p = \mathbf C + R_{\text{cam}\to\text{map}}\,(d\,\mathbf r),
 $$
-with $D$ the real balloon diameter given by \code{--diameter} (default 0.20~m, as in \file{tello.bat}). The
+with $D$ the real balloon diameter given by \code{--diameter} (default 0.20~m; \file{tello.bat} passes 0.216~m, the short side of a US Letter sheet). The
 script sends this $D$ with every message, and the ROS side uses it for the sphere and the contact test: there is one
 diameter in the whole system.
 
@@ -239,8 +241,8 @@ Every 5~s: the balloons and the number of frames received, or a warning (throttl
 \section{The hunt (\texorpdfstring{\file{missions/hunt.py}}{hunt.py})}\label{sec:hunt}
 
 \begin{lstlisting}[language=bash]
-tello.bat hunt                     # Windows: Logitech detection + ROS (min_wall:=0.4) + RViz
-ros2 run tello_driver tello_hunt   # WSL, "Tello commands" window; stay next to the drone
+.\tello.bat hunt                   # Windows: Logitech calibration, Wi-Fi, ROS (min_wall:=0.4), detection, tello_hunt
+ros2 run tello_driver tello_hunt   # (what the "Tello hunt" window runs; ENTER takes off)
 ros2 run tello_driver tello_hunt --ros-args -p v_max:=1.0 -p repeat:=true -p diameter:=0.20
 \end{lstlisting}
 
@@ -562,9 +564,9 @@ v1.4 (marked); the others are open.
 \item \textbf{A patrol leg that \code{check} refuses is skipped without a command.} \code{track} returns
   \code{None} at once; with every leg refused the loop spins without sending anything (the driver's command
   timeout makes the drone hover) and prints ``trajectory refused'' at loop speed until \code{patrol\_timeout}.
-\item \textbf{\code{ext\_camera.py solve}: the last drop is not re-solved.} If the fifth solve still finds an
-  outlier, the marker is popped from \code{ids} after the loop's last iteration: the returned $K$, pose and RMS
-  include it while \code{ids} and the per-marker errors (zipped with the shorter list) do not.
+\item \textcolor{OliveGreen}{\textbf{[Fixed in v1.4.]}} \textbf{\code{ext\_camera.py solve}: the last drop was not re-solved.} If the fifth solve still
+  found an outlier, the marker was popped from \code{ids} after the loop's last iteration: the returned $K$, pose and
+  RMS included it while \code{ids} did not. The last solve is now kept as it is.
 \item \textcolor{OliveGreen}{\textbf{[Fixed in v1.4.]}} \textbf{Stale comments on the band.} \file{real.launch.py},
   \file{tello.bat}, \file{core/safety.py} and \file{missions/base.py} still said ``1.70--2.00~m, climbs to 1.85~m'';
   they now say 1.70--2.15~m and 1.92~m.

@@ -105,7 +105,22 @@ become stale.
   message and both \code{tello\_balloons} and \code{tello\_hunt} use it.
   Tested on the fake drone with a red decoy appended last to every message and a 24~cm balloon: a centre 0.21~m
   above the band was refused, the contact distance became 0.22~m, the decoy was ignored, hit at 18~cm.
+\item \textbf{A launcher for the test day} (\file{tello.bat}, Section~\ref{sec:tellobat}): numbered steps with
+  \code{OK}/\code{FAIL}; \code{hunt} locates the Logitech on the markers first (retry/continue/quit if it fails),
+  copies the room calibration to WSL and starts \code{tello\_hunt} itself. One balloon size,
+  \code{BALLOON\_D} = 0.216~m (short side of a US Letter sheet). \code{ext\_camera.py locate} refuses to save a
+  one-wall or $>3$~px solution (exit code 1) and keeps its last solve consistent.
 \end{enumerate}
+
+\paragraph{Work of the team on other branches (not merged in \code{main} at v1.4).}
+\code{balloon-detector} (Miles Young): a ROS package \file{src/balloon\_detector} with a YOLO detector node on the
+webcam, a \code{balloon\_pose\_node} and a launch file, plus the webcam intrinsics
+\file{config/webcam\_calibration.yaml}. \code{webcam-aruco-pose} (sf-2004, Nix G., Miles Young): a checkerboard
+calibration of the Logitech (\file{tools/calibrate\_webcam.py}, $320\times240$, RMS 0.31~px) and
+\file{tools/camera\_pose\_world.py}, the camera pose in the room from the ArUco markers. They solve the same
+problems as \code{ext\_camera.py locate}/\code{detect} by another route (separate intrinsics, a ROS node instead of
+UDP); their $320\times240$ intrinsics do not apply to the $1280\times720$ stream \code{ext\_camera.py} uses, so the
+hunt does not use them yet.
 
 Other open points found while documenting this code are listed in the review box of Chapter~\ref{ch:balloons};
 the most important are the depth-from-size sensitivity of the balloon position and the patrol band defined in map
