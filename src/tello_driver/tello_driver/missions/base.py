@@ -100,6 +100,7 @@ class Mission(Node):
             # abort limits: the band +-0.3 m (an identification pulse or a braking overshoot may leave it briefly)
             self.z_min, self.z_max = self.band_z[0] - 0.3, self.band_z[1] + 0.3
         self.min_battery = p("min_battery", self.MIN_BATTERY).value
+        self.ready_timeout = p("ready_timeout", 45.0).value   # s waiting for the driver's telemetry and video
         from tello_driver.core.home import HOME_FILE
         p("home_file", HOME_FILE)
         prefix = self.session_prefix()
@@ -355,12 +356,15 @@ class Mission(Node):
                 "cz": clip(0.6 * (z0 - z), 0.2), "cw": clip(0.8 * wrap(yaw0 - yaw), 0.3)}
 
     def wait_ready(self):
-        self.say("Waiting for the driver and the telemetry...")
+        """Wait for the driver: telemetry AND video (tello.bat starts the mission together with ROS, right after
+        the drone is switched on, so that it does not heat up on the ground: Dec 1)."""
+        self.say("Waiting for the driver, the telemetry and the video...")
         t0 = time.time()
-        while time.time() - t0 < 10.0 and (time.time() - self.tel_t > 1.0):
+        while time.time() - t0 < self.ready_timeout and (time.time() - self.tel_t > 1.0 or time.time() - self.video_t > 1.0):
             self.spin(0.2)
         if time.time() - self.tel_t > 1.0:
             raise Abort("no telemetry: start  ros2 launch tello_driver real.launch.py  first")
+        self.say(f"Driver ready after {time.time() - t0:.0f} s.")
         self.spin(1.0)
         others = [i.node_name for i in self.get_publishers_info_by_topic("/tello/cmd_vel_safe")
                   if i.node_name != self.get_name()]

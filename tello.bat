@@ -1,8 +1,10 @@
 @echo off
 rem Tello Balloon Hunter launcher (double-click, or from PowerShell in the repo folder: .\tello.bat hunt)
-rem   tello.bat          real drone: Wi-Fi, (room map), ROS (driver, localizer, EKF, RViz), a window for the commands
-rem   tello.bat hunt     the balloon hunt: Wi-Fi, (room map), Logitech calibration, ROS, balloon detection, tello_hunt
+rem   tello.bat          real drone: (room map), ROS (driver, localizer, EKF, RViz), a window for the commands
+rem   tello.bat hunt     the balloon hunt: (room map), Logitech calibration, balloon detection, ROS, tello_hunt
 rem   tello.bat mock     fake drone, no Wi-Fi, no camera
+rem The drone is switched ON as LATE as possible (Dec 1: twice its video froze after 1-2 min on the pad, warm):
+rem everything that does not need it runs first, then "switch the drone ON" -> Wi-Fi -> ROS -> takeoff.
 rem Written with goto and no "( ... )" blocks on purpose: a ")" in a message inside a block ends the block early
 rem (that is how the balloon detection silently never started on Nov 19).
 setlocal EnableDelayedExpansion
@@ -46,34 +48,19 @@ echo %B%     TELLO BALLOON HUNTER   -   mode: %MODE%%N%
 echo %B%  ==============================================%N%
 echo.
 if /i "%MODE%"=="mock" goto start_ros
-
-rem ---------------------------------------------------------------- 1. Wi-Fi: the USB dongle on the Tello
-set /a S+=1
-:wifi_again
-echo %GO% [%S%/%STEPS%] Wi-Fi: "%TELLO_IF%" to %TELLO_SSID%  (drone ON, LED blinking yellow)
-set /a tries=0
-:wifi_wait
-netsh wlan show interfaces | findstr /C:": %TELLO_SSID%" >nul && goto wifi_ok
-netsh wlan connect name="%TELLO_SSID%" interface="%TELLO_IF%" >nul 2>&1
-timeout /t 3 /nobreak >nul
-set /a tries+=1
-if !tries! lss 20 goto wifi_wait
-echo %KO% no connection to %TELLO_SSID% after 60 s
-echo          - is the drone on, LED blinking yellow?  switch it off and on again
-echo          - is the dongle plugged in?  its name must be "%TELLO_IF%": netsh wlan show interfaces
-pause
-exit /b 1
-:wifi_ok
-echo %OK% connected to %TELLO_SSID%
-if defined MAPPED goto logitech_or_tello
-
-rem ---------------------------------------------------------------- 2. the room map (optional): film the markers
-set /a S+=1
+echo   Keep the drone %B%OFF%N% for now: it is switched on at the end, just before the takeoff.
 echo.
+
+rem ---------------------------------------------------------------- 1. the room map (optional): film the markers
+set /a S+=1
 echo %ASK% [%S%/%STEPS%] Map the room again?  Do it when markers fell or were moved since the last map.
 echo          Y = yes, film the markers with the drone in your hand    N = no, keep config\markers.yaml
 choice /c YN /n /t 30 /d N /m "         Your choice [Y/N, N after 30 s]: "
 if errorlevel 2 goto map_kept
+echo.
+echo %B%  Switch the drone ON%N% (LED blinking yellow), keep it in your hand.
+call :wifi
+if defined WIFI_KO exit /b 1
 echo.
 echo %B%  How to film the room%N%  (a window shows the drone camera)
 echo    - hold the drone in your hand, motors OFF, camera towards the walls
@@ -86,17 +73,15 @@ echo.
 pause
 python tools\room_mapper.py capture
 if errorlevel 1 goto map_ko
+echo.
+echo %B%  Switch the drone OFF now%N% (it cools down while the map is computed; it is switched on again at the end)
 echo %GO% computing the map (bundle adjustment, about 5 minutes for 250 images) ...
 python tools\room_mapper.py solve %MAP_ARGS%
 if errorlevel 1 goto map_ko
 echo %OK% room map saved: config\markers.yaml  (the previous one is kept as config\markers.yaml.bak_*)
-echo.
-echo %B%  Switch the drone OFF and ON again%N% (it answers only its first program), put it on the pad, then
-pause
-set "MAPPED=1"
-goto wifi_again
+goto logitech_or_tello
 :map_ko
-echo %KO% the room map failed (see above); config\markers.yaml is unchanged
+echo %KO% the room map failed (see above); config\markers.yaml is unchanged. Switch the drone OFF.
 choice /c CQ /n /m "         C = continue with the previous map,  Q = quit : "
 if errorlevel 2 exit /b 1
 goto logitech_or_tello
@@ -106,7 +91,7 @@ echo %OK% room map kept: config\markers.yaml
 :logitech_or_tello
 if /i not "%MODE%"=="hunt" goto tello_cal
 
-rem ---------------------------------------------------------------- 3. Logitech: where is it in the room?
+rem ---------------------------------------------------------------- 2. Logitech: where is it in the room?
 set /a S+=1
 echo %GO% [%S%/%STEPS%] Logitech camera: calibration on the wall markers  (nothing in front of the camera)
 :logitech_again
@@ -123,11 +108,14 @@ goto tello_cal
 :logitech_kept
 echo %OK% Logitech: previous calibration kept
 
-rem ---------------------------------------------------------------- 4. the Tello camera calibration, once
+rem ---------------------------------------------------------------- 3. the Tello camera calibration, once
 :tello_cal
 set /a S+=1
 if exist config\tello_camera.yaml goto tello_cal_ok
 echo %GO% [%S%/%STEPS%] Tello camera: no calibration yet, the checkerboard tool opens  (docs\print\checkerboard_A4.pdf)
+echo %B%  Switch the drone ON%N% for the checkerboard views.
+call :wifi
+if defined WIFI_KO exit /b 1
 python tools\calibrate_camera.py
 if exist config\tello_camera.yaml goto tello_cal_ok
 echo %KO% no Tello camera calibration: the positions would be wrong. Run it again: python tools\calibrate_camera.py
@@ -136,43 +124,77 @@ exit /b 1
 :tello_cal_ok
 echo %OK% [%S%/%STEPS%] Tello camera calibration: config\tello_camera.yaml
 
-rem ---------------------------------------------------------------- 5. the room calibration, Windows -> WSL
+rem ---------------------------------------------------------------- 4. the room calibration, Windows -> WSL
 set /a S+=1
 for /f "delims=" %%p in ('wsl.exe wslpath -a "%~dp0config"') do set "WCFG=%%p"
 wsl.exe bash -c "cp '%WCFG%/markers.yaml' '%WCFG%/ext_camera.yaml' %WS%/config/"
 if errorlevel 1 goto sync_ko
 echo %OK% [%S%/%STEPS%] marker map and Logitech calibration copied to WSL
-goto start_ros
+goto detection
 :sync_ko
 echo %KO% could not copy config\markers.yaml and config\ext_camera.yaml to WSL (%WS%/config)
 pause
 exit /b 1
 
-rem ---------------------------------------------------------------- 6. ROS
+rem ---------------------------------------------------------------- 5. the balloon detection (no drone needed)
+:detection
+if /i not "%MODE%"=="hunt" goto drone_on
+set /a S+=1
+start "Balloons - Logitech camera (Esc stops it)" cmd /k python tools\ext_camera.py detect --cam %CAM% --method colour --diameter %BALLOON_D%
+echo %OK% [%S%/%STEPS%] balloon detection started  (balloon %BALLOON_D% m)
+
+rem ---------------------------------------------------------------- 6. NOW the drone: on, Wi-Fi
+:drone_on
+set /a S+=1
+echo.
+echo %ASK% [%S%/%STEPS%] %B%Everything is ready. Put the drone on the pad (marker 48), camera towards the marker 46 wall,%N%
+echo          %B%switch it ON%N%, then press a key. From here to the takeoff: about 30 s.
+pause >nul
+call :wifi
+if defined WIFI_KO exit /b 1
+
+rem ---------------------------------------------------------------- 7. ROS, then the hunt window at once
 :start_ros
 set /a S+=1
 echo %GO% [%S%/%STEPS%] ROS: driver, localizer, EKF, balloons, RViz  %LAUNCH_ARGS%
 start "Tello ROS - Ctrl+C here lands and stops everything" wsl.exe bash -c "%ROS_ENV% && ros2 launch tello_driver real.launch.py %LAUNCH_ARGS%; echo; read -p 'ROS stopped. Press ENTER to close.'"
 echo %OK% ROS window opened  (Ctrl+C in it lands the drone and stops everything)
 if /i not "%MODE%"=="hunt" goto commands
-
-rem ---------------------------------------------------------------- 7. the balloon detection and the hunt
-set /a S+=1
-start "Balloons - Logitech camera (Esc stops it)" cmd /k python tools\ext_camera.py detect --cam %CAM% --method colour --diameter %BALLOON_D%
-echo %OK% [%S%/%STEPS%] balloon detection started  (balloon %BALLOON_D% m)
-echo %GO% waiting 15 s for the driver to reach the drone, then the hunt window opens ...
-timeout /t 15 /nobreak >nul
 start "Tello hunt - ENTER takes off, any key lands" wsl.exe bash -c "%ROS_ENV% && cd %WS% && ros2 run tello_driver tello_hunt; echo; exec bash"
 echo.
-echo %B%  Ready.%N% In RViz, check that the red sphere sits on the real balloon, then press ENTER in the
-echo  "Tello hunt" window to take off. Any key in that window lands the drone.
+echo %B%  Ready.%N% The "Tello hunt" window waits for the drone (video + telemetry), then asks for ENTER:
+echo  press it %B%straight away%N% (the drone heats up on the ground). Any key in that window lands the drone.
+echo  Show the balloon only once the drone holds its position facing the marker 39 wall.
 echo.
 goto end
 
 rem ---------------------------------------------------------------- a window for the commands
 :commands
 timeout /t 8 /nobreak >nul
-start "Tello commands" wsl.exe bash -c "%ROS_ENV% && cd %WS% && echo && echo '  ros2 run tello_driver tello_teleop          fly by hand (t take off, g land)' && echo '  ros2 run tello_driver tello_goto 49 35      mission: in front of 49, then 35' && echo '  ros2 run tello_driver tello_hunt            the balloon hunt (better: tello.bat hunt)' && echo '  python3 tools/flight_report.py --band 1.7 2.15   after the flight' && echo && exec bash"
+start "Tello commands" wsl.exe bash -c "%ROS_ENV% && cd %WS% && echo && echo '  ros2 run tello_driver tello_teleop          fly by hand (t take off, g land)' && echo '  ros2 run tello_driver tello_goto 49 35      mission: in front of 49, then 35' && echo '  ros2 run tello_driver tello_hunt            the balloon hunt (better: tello.bat hunt)' && echo '  python3 tools/flight_report.py --band 1.45 2.15   after the flight' && echo && exec bash"
 echo %OK% commands window opened
+goto end
+
+rem ---------------------------------------------------------------- subroutine: the USB dongle on the Tello Wi-Fi
+:wifi
+set "WIFI_KO="
+echo %GO% Wi-Fi: "%TELLO_IF%" to %TELLO_SSID%  (drone ON, LED blinking yellow)
+set /a tries=0
+:wifi_wait
+netsh wlan show interfaces | findstr /C:": %TELLO_SSID%" >nul && goto wifi_ok
+netsh wlan connect name="%TELLO_SSID%" interface="%TELLO_IF%" >nul 2>&1
+timeout /t 3 /nobreak >nul
+set /a tries+=1
+if !tries! lss 20 goto wifi_wait
+echo %KO% no connection to %TELLO_SSID% after 60 s
+echo          - is the drone on, LED blinking yellow?  switch it off and on again
+echo          - is the dongle plugged in?  its name must be "%TELLO_IF%": netsh wlan show interfaces
+pause
+set "WIFI_KO=1"
+exit /b 1
+:wifi_ok
+echo %OK% connected to %TELLO_SSID%
+exit /b 0
+
 :end
 endlocal
