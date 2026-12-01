@@ -41,7 +41,7 @@ that are at least a margin away from every scanned surface.
 \end{intuition}
 
 About the bed: the zone tools only look at surfaces \emph{inside the flight height band} (plus a slack). In band
-mode the drone flies between 1.70 and 2.15~m (2.00~m until November 19, raised for the hunt's patrol at 2.08~m)
+mode the drone flies between 1.70 and 2.15~m (2.00~m until November 19, raised so that the hunt flies at 2.08~m)
 and obstacles are counted between 1.50 and 2.20~m; the bed, the desk
 and anything lower than 1.50~m is \emph{deliberately ignored}: the drone flies over it. The scan is what makes the
 tall furniture (the wardrobe along the east wall, top at 1.88~m) and the walls visible at that height.
@@ -100,7 +100,9 @@ First checks that the PC is on the Tello Wi-Fi with a trick: \code{connect()} on
 with \code{192.168.10.} the program exits with a clear message. Then it connects with \code{djitellopy},
 starts the video, skips the black $400\times300$ placeholder frame djitellopy serves before the first decoded
 frame, yields each \emph{new} frame (identity test \code{f is not last}) converted RGB$\to$BGR, and in a
-\code{finally} block stops the stream and closes the link.
+\code{finally} block stops the stream and closes the link. If no new frame arrives for 5~s (15~s for the first one,
+while the decoder starts) it exits with code 1 (``No video from the drone for 5~s (Wi-Fi lost? battery?)''): before
+v1.4 a lost link left \code{capture} waiting forever on the last frame.
 
 \func{put}{(img, txt, y, color, scale) -> None}
 Draws text twice (thick black, then thin coloured) so it is readable on any background.
@@ -124,7 +126,11 @@ is carried by hand along the walls, 1--2~m away, at several heights. Every frame
 markers, at most one every \code{--period} = 0.4~s, is saved as \file{f\_NNNNN.jpg} (JPEG quality 95) in
 \file{logs/room\_captures/<date>/}. The screen shows how many times each marker was seen and the number of
 \emph{linked groups}: two markers are linked if they appeared in the same saved frame; the map can be solved only
-if all markers form a single group. Esc stops and prints the command for \code{solve}.
+if all markers form a single group. Esc stops and prints the command for \code{solve}. Since v1.4 it
+\emph{exits with code 1} instead of printing that command when no frame was saved (``nothing to map'') or when the
+markers form more than one linked group (``film the gaps again''; it used to be a warning): \file{tello.bat}'s
+\code{if errorlevel 1} branch then offers to continue with the previous map instead of running a solve that cannot
+succeed.
 
 \func{connected\_groups}{(nodes, pairs) -> list of lists}
 Union--find (disjoint sets) with path halving (\code{parent[x] = parent[parent[x]]}): each co-visible pair
@@ -204,7 +210,8 @@ The heart of the tool. It runs in seven steps.
 the calibration $K, D$ (or \code{--sim-K f cx cy} with zero distortion, for simulator images), the side of each
 marker: \code{--size} for all, overridden per id by \code{--sizes '1-12:0.185;40:0.19'}. Frames are the floor
 frames plus every \code{--stride}-th \file{f\_*.jpg}; \code{--floor-from-first N} declares the first $N$ normal
-frames to be floor frames instead. Only frames where at least one marker is detected are kept.
+frames to be floor frames instead. Only frames where at least one marker is detected are kept. A capture folder
+without any \file{f\_*.jpg} stops the solve at once with code 1 (``has no frames: film the room again'').
 
 \paragraph{2. Trusted single poses and the origin.} For every detection, \code{single\_pose}; it is stored as
 trusted only if $e < 1.5$~px \emph{and} $\rho > 3$ (\code{--ambiguity}). The counts and co-visibility (sum of the
@@ -220,7 +227,11 @@ T_{oj} = T_{oc}\, T_{cj}.
 With a single known marker $i$ this is exactly the pairwise relative pose $T_{ij} = T_{ci}^{-1} T_{cj}$ placed after
 $T_{oi}$. A new marker is added when it has at least \code{--min-pairs} = 2 proposals, fused by
 \code{robust\_average}. The loop stops when a round adds nothing; markers still missing are reported (``never seen
-clearly together with already-mapped markers'') and left out. This is a breadth-first growth of the map over the
+clearly together with already-mapped markers''). Since v1.4 that is an error: the solve exits with code 1
+(``NOT SAVED: markers [...] could not be linked to the origin'') and leaves \file{markers.yaml} untouched, because a
+map without some markers would silently drop them from the localisation and from the Logitech \code{locate}. With
+\code{--allow-missing} they are skipped with a warning and the map is written anyway; with \code{--dry-run} it is
+only a warning (nothing is written in any case). This is a breadth-first growth of the map over the
 co-visibility graph, wall by wall.
 
 \paragraph{4. Initial cameras.} Every frame that can be located from the (now complete) map gets an initial
@@ -340,6 +351,7 @@ Option & Default & Meaning \\
 \code{--min-pairs} & 2 & proposals needed to place a new marker \\
 \code{--ambiguity} & 3.0 & min error ratio to trust a single pose \\
 \code{--dry-run} & off & print, do not write \\
+\code{--allow-missing} & off & write the map even if some markers are not linked \\
 \code{--sim-K} & --- & $f, c_x, c_y$ for simulator images \\
 \code{--floor-from-first} & 0 & first $N$ frames are floor frames \\
 \bottomrule
@@ -547,7 +559,7 @@ x_min: -0.86    x_max: 0.94    y_min: 0.36    y_max: 2.76     # 1.80 x 2.40 m
 z_min: 1.70     z_max: 2.15    margin: 0.25          # z_max was 2.00 until Nov 19
 grid_file: flight_zone_band_grid.npz
 \end{lstlisting}
-On November 19 \code{z\_max} was raised by hand from 2.00 to 2.15~m so that the hunt can patrol at 2.08~m, the
+On November 19 \code{z\_max} was raised by hand from 2.00 to 2.15~m so that the hunt can fly at 2.08~m, the
 height of marker 35 (Chapter~\ref{ch:balloons}). The grid is unchanged: it was computed for obstacles between 1.50
 and 2.20~m, so the new band still lies inside the slab it is valid for, but the 10~cm tolerance of the band guard
 above 2.15~m now reaches 2.25~m, 5~cm above that slab.
@@ -811,7 +823,11 @@ red \code{FAIL} with what to check:
   \code{MAP\_ARGS} (about 5~minutes for 250 images: 315~s on the November 11 capture), which writes \file{config/markers.yaml} and keeps the previous one as
   \file{markers.yaml.bak\_<time>}. The drone must then be switched off and on (it answers only its first program)
   and the Wi-Fi step runs again. If capture or solve fails, \code{C} continues with the previous map, \code{Q}
-  quits. Answer Y when markers fell or moved: \code{locate} lists them (``marker 47: 6.4~px off (moved?)'').
+  quits. Since v1.4 both programs exit with code 1 on every failure that matters (no frame saved, markers in
+  several linked groups, a folder without frames, markers not linked to the origin, no video for 5~s), so that
+  branch is reliable. On November 30 the first room capture failed at once: \code{djitellopy} was missing in the
+  Windows Python; it is now installed there (\code{pip install --no-deps djitellopy}, the other dependencies were
+  already present). Answer Y when markers fell or moved: \code{locate} lists them (``marker 47: 6.4~px off (moved?)'').
 \item \textbf{Logitech calibration} (hunt only): \code{python tools\textbackslash ext\_camera.py locate}, after the
   room map because it uses it. The camera is fixed but can be bumped, so it is located again on the wall markers
   at every hunt (a few seconds). \code{locate} exits with code 1 and leaves \file{config/ext\_camera.yaml}
@@ -827,7 +843,9 @@ red \code{FAIL} with what to check:
   \file{ros\_env.sh}, then \code{ros2 launch tello\_driver real.launch.py} with \code{mock:=true} or
   \code{min\_wall:=0.4} (hunt); the window title reminds that Ctrl+C there lands and stops everything.
 \item \textbf{Hunt}: a Windows window runs \code{ext\_camera.py detect --method colour --diameter 0.216} (Esc stops
-  it); after 8~s a WSL window runs \code{ros2 run tello\_driver tello\_hunt}, which waits for ENTER to take off.
+  it); after 15~s (8~s before v1.4; the driver needs that time to reach the drone) a WSL window runs
+  \code{ros2 run tello\_driver tello\_hunt}, which waits for ENTER to take off. Since v1.4 \code{detect} also
+  exits if the live camera gives no image for 5~s (unplugged), instead of looping on failed reads.
   Outside the hunt, that window only prints the usual commands (teleop, \code{tello\_goto 49 35},
   \code{flight\_report.py --band 1.7 2.15}).
 \end{enumerate}

@@ -222,7 +222,7 @@ File & Why it exists & Ch. \\
 \file{tour.py} & \code{goto} in front of a marker; \code{tello\_marker\_tour} and \code{tello\_goto 49 35} & \ref{ch:missions} \\
 \file{patrol.py} & laps of the zone, type a marker id to go to it & \ref{ch:missions} \\
 \file{strike.py}, \file{trajectory.py} & fast planned legs with model feedforward (quintic trajectories) & \ref{ch:missions} \\
-\file{hunt.py} & the demo: fixed-heading patrol, dash through the red balloon, back before it & \ref{ch:balloons} \\
+\file{hunt.py} & the demo: one turn, hold in front of marker 39, dash through the red balloon, back before it & \ref{ch:balloons} \\
 \midrule
 \multicolumn{3}{@{}l}{\textbf{\file{identification/}}: where \file{core/model.py} comes from} \\
 \file{step\_test.py} & identification / validation flight (velocity doublets), a \code{Mission} on the raw pose & \ref{ch:ident} \\
@@ -258,8 +258,9 @@ ros2 run tello_driver tello_hunt       # the balloon hunt (after "tello.bat hunt
 Or double-click \file{tello.bat} on Windows, which connects the Wi-Fi dongle to the drone and opens both terminals.
 For the hunt, run \code{.\textbackslash tello.bat hunt} from a Windows terminal in the repository: it connects the
 Wi-Fi, offers to map the room again, locates the Logitech on the wall markers, copies the room calibration to WSL, starts ROS with
-\code{min\_wall:=0.4}, the Logitech detection and \code{tello\_hunt}, which waits for ENTER to take off
-(Section~\ref{sec:tellobat}).
+\code{min\_wall:=0.4}, the Logitech detection and, 15~s later, \code{tello\_hunt}, which waits for ENTER to take off
+(Section~\ref{sec:tellobat}). After takeoff the hunt turns once to face the marker 39 wall and holds a point 2~m in
+front of it until the red balloon is ready (Section~\ref{sec:hunt-hold}).
 
 \section{Code conventions}\label{sec:conventions}
 

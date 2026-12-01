@@ -747,7 +747,7 @@ is skipped). Then a 20~Hz loop:
 
 \begin{itemize}[nosep]
   \item \emph{Early stop}: if a \code{stop} function is given and returns True, the loop ends at once (the hunt
-        cuts a patrol leg when the red balloon becomes ready).
+        cuts its hold, or the leg to the standby point, when the red balloon becomes ready).
   \item \emph{Frozen reference}: if the pose is older than 0.6~s, add $1/\text{RATE}$ to \code{frozen} and hover.
         The trajectory time is $t = t_{\text{now}} - t_0 - t_{\text{frozen}}$: the reference waits for the
         drone instead of running away.

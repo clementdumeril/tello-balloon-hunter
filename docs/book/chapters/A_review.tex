@@ -61,8 +61,8 @@ the chapters mark them \textcolor{OliveGreen}{\textbf{[Fixed in v1.1]}}.
 
 \section{Changes in version 1.4}\label{sec:v14}
 
-Code from commit \code{3931008} (November 19) to \code{119ae12} (November 30), plus the uncommitted lint cleanup of
-November 30. Chapter~\ref{ch:balloons} documents the new code; the other chapters were updated where they had
+Code from commit \code{3931008} (November 19) to \code{049546a} (November 30), the lint cleanup of
+November 30 included. Chapter~\ref{ch:balloons} documents the new code; the other chapters were updated where they had
 become stale.
 
 \begin{enumerate}[leftmargin=*]
@@ -70,7 +70,8 @@ become stale.
   After two flights on November 19: one fixed heading for the whole flight ($-90^\circ$ on November 20,
   $-135^\circ$ facing the 47/21/46 corner since November 24, about 7 markers in view instead of 5.5), one turn
   after takeoff that holds the height (a plain turn had sunk the drone 1.79 $\to$ 1.59~m and lost the markers),
-  every other move a pure translation; patrol at 2.08~m on points where the camera model sees at least 3 markers;
+  every other move a pure translation; patrol at 2.08~m on points where the camera model sees at least 3 markers
+  (replaced on November 30 by a hold in front of marker 39, see the last item);
   the red balloon must be stable for 1~s and reachable, the blue one off the line; the dash aims 25~cm beyond the
   balloon centre, with a per-body-axis gain, then comes back 0.5~m before it. \code{Strike.track} gained
   \code{stop} (cut a leg at once) and \code{K\_body} (per-axis feedforward), and returns the blind time.
@@ -111,6 +112,25 @@ become stale.
   fails), copies the room calibration to WSL and starts \code{tello\_hunt} itself. One balloon size,
   \code{BALLOON\_D} = 0.216~m (short side of a US Letter sheet). \code{ext\_camera.py locate} refuses to save a
   one-wall or $>3$~px solution (exit code 1) and keeps its last solve consistent.
+\item \textbf{The hunt holds in front of marker 39 instead of patrolling} (commit \code{049546a}, November 30, at
+  the team's request; Section~\ref{sec:hunt-hold}). After takeoff the drone turns once to $-90^\circ$ (the $y = 0$
+  wall: markers 49, 21, 22, 12, 11, 9, 39, 47, 41), climbs, flies to the standby point $(-0.20, 2.00, 2.08)$, 2~m
+  in front of marker 39 (low, 1.55~m: seen only from about 2~m), where the camera model sees 9 markers, and holds it
+  with the tracking controller on a zero-length trajectory (P + I on the EKF position) until the red balloon is
+  ready or \code{wait\_timeout} (180~s, formerly \code{patrol\_timeout}); after an attack with \code{repeat:=true} it
+  goes back there. A standby point that \code{check} refuses aborts the mission instead of spinning. Parameters
+  \code{patrol\_v}, \code{patrol\_z}, \code{y\_near}, \code{y\_far}, \code{enough\_markers} removed; new
+  \code{standby\_x}, \code{standby\_y}, \code{standby\_z}. Fake drone, 24~cm balloon, red decoy in every message:
+  9 markers in view at the standby point, a centre at 2.36~m refused, the decoy ignored, dash 1.46~m in 4.8~s, hit at
+  10~cm, never blind; hold error over 14~s 10.1~cm on average horizontally (23~cm at most), 1.1~cm in height.
+  Same commit: \code{room\_mapper.py capture} exits with code 1 when no frame was saved or the markers form several
+  linked groups; \code{solve} exits with code 1 on a folder without frames and refuses to write
+  \file{markers.yaml} when some markers cannot be linked to the origin (new \code{--allow-missing}; \code{--dry-run}
+  only warns); the Tello stream stops after 5~s without video (15~s for the first frame) and
+  \code{ext\_camera.py detect} after 5~s without a camera image, so \file{tello.bat}'s \code{if errorlevel 1}
+  branches are reliable (Section~\ref{sec:tellobat}); \file{tello.bat} waits 15~s instead of 8 after starting ROS
+  before opening the hunt window. The first room capture of November 30 had failed on \code{djitellopy} missing from
+  the Windows Python; it is now installed (\code{pip install --no-deps djitellopy}).
 \end{enumerate}
 
 \paragraph{Work of the team on other branches (not merged in \code{main} at v1.4).}
@@ -124,8 +144,8 @@ UDP); their $320\times240$ intrinsics do not apply to the $1280\times720$ stream
 hunt does not use them yet.
 
 Other open points found while documenting this code are listed in the review box of Chapter~\ref{ch:balloons};
-the most important are the depth-from-size sensitivity of the balloon position and the patrol band defined in map
-$y$ rather than along the new heading.
+the most important is the depth-from-size sensitivity of the balloon position (the patrol band defined in map $y$
+became obsolete with the hold of November 30).
 
 \section{Priority 1: still open}
 
