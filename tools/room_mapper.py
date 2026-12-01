@@ -107,6 +107,23 @@ def save_calib(path, K, D, size, rms):
     path.write_text(yaml.safe_dump(data, sort_keys=False), encoding="utf-8")
 
 
+def restart_video(t, reader):
+    """New djitellopy video reader after a video drop (the old reader thread dies on a broken stream)."""
+    try:
+        reader.stopped = True
+        reader.container.close()  # frees UDP port 11111
+    except Exception:  # noqa: BLE001
+        pass
+    t.background_frame_read = None
+    try:
+        t.send_command_without_return("streamon")
+        time.sleep(0.5)
+        return t.get_frame_read()
+    except Exception as e:  # noqa: BLE001
+        print(f"  video restart failed ({e}), retrying")
+        return reader
+
+
 def tello_stream():
     """Generator of BGR frames from the drone (djitellopy), with a clean shutdown."""
     import socket  # fail fast with a clear message if this PC is not on the Tello Wi-Fi (192.168.10.x)
@@ -128,18 +145,28 @@ def tello_stream():
     print(f"Connected, battery {t.get_battery()} %")
     t.streamon()
     reader = t.get_frame_read()
-    last, t_new = None, time.time() + 10.0   # 15 s for the first image, then 5 s between images
+    last, t_new, lost = None, time.time() + 10.0, 0   # 15 s for the first image, then 5 s between images
     try:
         while True:
             if time.time() - t_new > 5.0:
-                sys.exit("No video from the drone for 5 s (Wi-Fi lost? battery?): stopped.")
+                # the Wi-Fi video dropped (hand over the antenna, drone too far): the djitellopy reader thread
+                # may be dead, so restart it, like the flight driver does; give up after 5 tries in a row
+                lost += 1
+                if lost > 5:
+                    print("No video from the drone after 5 restarts (Wi-Fi? battery?): capture stopped.")
+                    return
+                print(f"No video for 5 s: restarting the video stream ({lost}/5). Keep the drone close, "
+                      "do not cover its front.")
+                reader = restart_video(t, reader)
+                t_new = time.time() + 5.0   # 10 s for the stream to come back
+                continue
             f = reader.frame
             # djitellopy starts with a black 400x300 placeholder before the first decoded frame: skip it
             if f is not None and f.shape[:2] == (300, 400) and not f.any():
                 time.sleep(0.01)
                 continue
             if f is not None and f is not last:
-                last, t_new = f, time.time()
+                last, t_new, lost = f, time.time(), 0
                 yield cv2.cvtColor(f, cv2.COLOR_RGB2BGR)
             else:
                 time.sleep(0.005)
