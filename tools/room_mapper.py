@@ -20,6 +20,7 @@ import json
 import math
 import shutil
 import sys
+import threading
 import time
 from collections import defaultdict
 from datetime import datetime
@@ -62,7 +63,17 @@ def map_settings():
     return cfg.get("dictionary", "DICT_6X6_50"), float(cfg.get("marker_size", 0.15))
 
 
+def known_ids():
+    """Ids in the current config/markers.yaml: the markers the capture must see again."""
+    try:
+        cfg = yaml.safe_load(open(MARKERS, encoding="utf-8")) or {}
+        return sorted(int(m["id"]) for m in cfg.get("markers", []))
+    except (OSError, KeyError, TypeError, ValueError):
+        return []
+
+
 DICT, MARKER_SIZE = map_settings()
+ENOUGH_VIEWS = 5   # a marker counts as filmed once it is in 5 saved frames
 FLOOR_CAM_HEIGHT = 0.035  # camera centre above the floor when the Tello sits on the ground [m]
 
 
@@ -144,6 +155,10 @@ def tello_stream():
         sys.exit(f"No answer from the Tello ({e}). Switch it OFF and on, then start this program FIRST.")
     print(f"Connected, battery {t.get_battery()} %")
     t.streamon()
+    hook = threading.excepthook
+    # the old djitellopy reader thread dies with a long av traceback when its stream is restarted: one line instead
+    threading.excepthook = lambda h: (print("  (old video reader closed)") if h.thread and "update_frame"
+                                      in h.thread.name else hook(h))
     reader = t.get_frame_read()
     last, t_new, lost = None, time.time() + 10.0, 0   # 15 s for the first image, then 5 s between images
     try:
@@ -224,7 +239,8 @@ def cmd_capture(a):
     out = CAPTURES / datetime.now().strftime("%Y%m%d_%H%M%S")
     out.mkdir(parents=True, exist_ok=True)
     seen, pairs = defaultdict(int), set()
-    n, last_t, floor_saved = 0, 0.0, 0
+    n, last_t, floor_saved, esc_t = 0, 0.0, 0, 0.0
+    expected = known_ids()
     print(f"Saving to {out}\n"
           "1) Put the drone ON THE FLOOR facing the origin marker, press F (floor reference).\n"
           "2) Pick it up and walk slowly along the walls, 1-2 m away, at different heights,\n"
@@ -247,18 +263,28 @@ def cmd_capture(a):
         groups = connected_groups(seen.keys(), pairs)
         put(view, f"saved {n} frames   markers seen: {len(seen)}   linked groups: {len(groups)} (want 1)", 30, (0, 255, 255))
         put(view, "seen: " + " ".join(f"{i}x{seen[i]}" for i in sorted(seen)), 55, (180, 255, 180), 0.5)
-        put(view, f"F = floor reference ({floor_saved} taken)   Esc = finish", 80, (255, 255, 255), 0.5)
+        todo = [i for i in expected if seen[i] < ENOUGH_VIEWS]
+        put(view, ("STILL TO FILM (" + str(ENOUGH_VIEWS) + "+ views each): " + " ".join(f"{i}x{seen[i]}" for i in todo))
+            if todo else "every marker of the map filmed enough", 80, (80, 80, 255) if todo else (80, 255, 80), 0.5)
+        esc_hint = "press Esc AGAIN to stop anyway" if time.time() - esc_t < 3 else "Esc = finish"
+        put(view, f"F = floor reference ({floor_saved} taken)   {esc_hint}", 105, (255, 255, 255), 0.5)
         cv2.imshow("room capture", view)
         k = cv2.waitKey(1) & 0xFF
         if k in (ord("f"), ord("F")) and dets:
             cv2.imwrite(str(out / f"floor_{floor_saved:02d}.jpg"), frame, [cv2.IMWRITE_JPEG_QUALITY, 95])
             floor_saved += 1
         if k == 27:
+            if todo and time.time() - esc_t > 3:   # markers still missing: a second Esc within 3 s is needed
+                esc_t = time.time()
+                continue
             break
     cv2.destroyAllWindows()
     print(f"{n} frames + {floor_saved} floor frames in {out}. Markers seen: {dict(sorted(seen.items()))}")
     if n == 0:
         sys.exit("No frame with 2+ markers was saved: nothing to map.")
+    todo = [i for i in expected if seen[i] < ENOUGH_VIEWS]
+    if todo:   # stopped with a double Esc: the user's call (a marker may really be gone from the wall)
+        print(f"WARNING: markers {todo} were filmed fewer than {ENOUGH_VIEWS} times: they may be left out of the map.")
     if len(connected_groups(seen.keys(), pairs)) > 1:
         sys.exit("Some markers are never seen together with the others (linked groups > 1): film the gaps again.")
     print(f"Next: python tools/room_mapper.py solve --dir \"{out}\"")
@@ -441,7 +467,10 @@ def cmd_solve(a):
                 added += 1
         if not added:
             break
-    missing = sorted(set(counts) - set(M))
+    glimpsed = sorted(i for i in set(counts) - set(M) if counts[i] < 3)
+    if glimpsed:
+        print(f"WARNING: markers {glimpsed} are in fewer than 3 images (a glimpse): left out of the map.")
+    missing = sorted(i for i in set(counts) - set(M) if counts[i] >= 3)
     if missing:
         msg = (f"markers {missing} could not be linked to the origin (never seen clearly together with "
                f"already-mapped markers). Film them again, closer, with a neighbour in view.")

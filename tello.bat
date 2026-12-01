@@ -80,7 +80,8 @@ echo    - hold the drone in your hand, motors OFF, camera towards the walls
 echo    - walk slowly along every wall, 1 to 2 m away, at different heights
 echo    - keep 2 or more markers in the image: only those images are saved
 echo    - go over the corners again so that each wall is seen with its neighbour
-echo    - top line of the window: "linked groups: 1" and every marker seen several times, then Esc
+echo    - the red line "STILL TO FILM" lists the markers to film again: go on until it turns green
+echo    - then "linked groups: 1" and Esc. A video cut restarts by itself: stop moving, wait
 echo.
 pause
 python tools\room_mapper.py capture
