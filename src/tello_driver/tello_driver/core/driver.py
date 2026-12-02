@@ -203,6 +203,7 @@ class TelloDriver(Node):
         # must have changed (grey 64x48 mean difference; frozen 1.6, a real move >> 3). If not, its images are not
         # real: not published, video_age grows -> hover, then land (the rules above), and the stream is restarted.
         self.freeze_diff = p("freeze_diff", 3.0).value
+        self.min_video_fps = p("min_video_fps", 12.0).value   # images/s below which the takeoff is refused
         self.freeze_ref = None      # (thumbnail, h cm, yaw deg) of the last reference image
         self.video_frozen = False
         self.state_freeze_land = p("state_freeze_land", 3.0).value  # s of identical telemetry in flight: land
@@ -497,6 +498,19 @@ class TelloDriver(Node):
         if self.require_video and self.video_age() > 1.0:
             res.success, res.message = False, (f"no camera image for {self.video_age():.1f} s: takeoff refused "
                                                "(require_video:=false to override)")
+            self.get_logger().error(res.message)
+            return res
+        # a bad Wi-Fi link to the drone (Dec 1: the USB dongle starved by the Logitech on the same bus): the video
+        # froze, then the telemetry; good flights had 25-30 images/s, the failed ones 4-9. Refuse to take off.
+        link = None
+        if not self.mock and time.time() - self.state_change_t > 3.0:
+            link = f"the drone's telemetry has not changed for {time.time() - self.state_change_t:.0f} s"
+        elif not self.mock and self.require_video and 0 < self.video_fps < self.min_video_fps:
+            link = f"the drone's video comes at {self.video_fps:.0f} images/s (normal 25-30)"
+        if link:
+            res.success, res.message = False, (f"{link}: Wi-Fi link to the drone too weak, takeoff refused. Plug the "
+                                               "Wi-Fi dongle and the Logitech on DIFFERENT USB ports, dongle near the "
+                                               "drone; switch the drone off and on")
             self.get_logger().error(res.message)
             return res
         self.failsafe_landing = False
