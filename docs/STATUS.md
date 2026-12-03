@@ -7,7 +7,7 @@ This branch holds the same code as the real flight of Dec 3 (11:30). It is our l
 | Part | Simulation | Real drone |
 |---|---|---|
 | Takeoff and climb | Yes | Yes |
-| 20 cm forward | Yes | Yes, about 14 cm on Dec 3 |
+| 20 cm forward | Yes | Not verified (late video) |
 | Turn left and hold in front of marker 39 | Yes | **No** |
 | Hit the red balloon | Yes | **Never tested with this flight plan** |
 | Webcam sees the balloon | - | Yes, one check: 11 cm off at 3.6 m |
