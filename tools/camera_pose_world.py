@@ -294,6 +294,6 @@ if __name__ == "__main__":
         aruco_dict_type=cv2.aruco.DICT_6X6_50,
     )
 
-    print("Camera position in world (Marker 0) frame [X, Y, Z] (m):", cam_pos)
+    print("Camera position in world (Marker 46) frame [X, Y, Z] (m):", cam_pos)
     print("Sample std dev [X, Y, Z] (m):", cam_std)
     print("Camera rotation R_world_cam:\n", R_world_cam)
