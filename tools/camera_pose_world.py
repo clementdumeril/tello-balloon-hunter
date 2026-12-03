@@ -1,5 +1,13 @@
 import json
+import yaml
 from pathlib import Path
+
+
+repo_root = Path(__file__).resolve().parents[1]
+with (repo_root / "config" / "markers.yaml").open(encoding="utf-8") as f:
+    marker_config = yaml.safe_load(f)
+
+marker_size_m = float(marker_config["marker_size"])
 
 import cv2
 import numpy as np
@@ -28,10 +36,10 @@ def make_marker_object_points(marker_size_m: float) -> np.ndarray:
     h = marker_size_m / 2.0
     return np.array(
         [
-            [-h, h, 0.0],
-            [h, h, 0.0],
-            [h, -h, 0.0],
-            [-h, -h, 0.0],
+            [0.0, -h, h], #top left
+            [0.0, h, h], #top right
+            [0.0, h, -h], #bottom right
+            [0.0, -h, -h], #bottom left
         ],
         dtype=np.float64,
     )
@@ -143,9 +151,9 @@ def estimate_camera_pose_single_frame(
     if q_wall2 is None:
         return None, None
 
-    # Wall 1 lies on Z_w = 0 in Marker 0's frame
+    # Wall 1 lies on X_w = 0 in Marker 46's frame
     q_wall1 = np.array([0.0, 0.0, 0.0], dtype=np.float64)
-    n_wall1 = np.array([0.0, 0.0, 1.0], dtype=np.float64)
+    n_wall1 = np.array([1.0, 0.0, 0.0], dtype=np.float64)
 
     world_pts = list(obj_marker)
     img_pts = list(c0)
@@ -213,8 +221,8 @@ def get_stationary_camera_position(
     wall1_ids: set[int],
     wall2_ids: set[int],
     n_wall2: np.ndarray,
-    frame_width: int = 1280,
-    frame_height: int = 720,
+    frame_width: int = 320,
+    frame_height: int = 240,
     num_samples: int = 40,
     aruco_dict_type: int = cv2.aruco.DICT_6X6_50,
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
@@ -275,13 +283,13 @@ if __name__ == "__main__":
         camera_index=0,
         camera_matrix=camera_matrix,
         dist_coeffs=dist_coeffs,
-        origin_id=0,
-        marker_size_m=0.06,  # 60 mm marker side length in meters
-        wall1_ids={0, 1, 2},
-        wall2_ids={3, 4, 5},
-        n_wall2=np.array([1.0, 0.0, 0.0], dtype=np.float64),
-        frame_width=1280,
-        frame_height=720,
+        origin_id=46, #origin at middle of aruco marker 46
+        marker_size_m=marker_size_m,
+        wall1_ids={20, 23, 7},
+        wall2_ids={47, 21, 11},
+        n_wall2=np.array([0.0, 1.0, 0.0], dtype=np.float64),
+        frame_width=320,
+        frame_height=240,
         num_samples=40,
         aruco_dict_type=cv2.aruco.DICT_6X6_50,
     )

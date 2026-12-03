@@ -17,7 +17,7 @@ CALIBRATION_DIR = os.path.join(HERE, 'calibration')
 CALIBRATION_PATH = os.path.join(HERE, 'calibration', 'calibration.json')
 TOOLS_DIR = Path(HERE)
 
-# Where the camera is on the robot (base_link -> camera optical frame, which is
+"""# Where the camera is on the robot (base_link -> camera optical frame, which is
 # z forward, x right, y down). The translation is the same as in Lab 4's
 # tag_launch.py. We measured the cameras on the lab robots and they're tilted
 # up by about 8 degrees, so that's included here (tag_launch.py assumes level).
@@ -36,7 +36,8 @@ def _mount_rotation():
 T_BASE_CAM = np.eye(4)
 T_BASE_CAM[:3, :3] = _mount_rotation()
 T_BASE_CAM[:3, 3] = MOUNT_TRANSLATION
-
+"""
+T_BASE_CAM = np.eye(4)
 
 @dataclass
 class View:
