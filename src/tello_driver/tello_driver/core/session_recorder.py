@@ -1,7 +1,10 @@
 """Record what happened during a real-drone session, to analyse it afterwards (no description needed).
 
 Writes ~/tello_ws/sessions/<time>/:
-  frames/<t>.jpg    the annotated camera image (/aruco/debug_image), at most one per second
+  frames/<t>.jpg    the annotated camera image (/aruco/debug_image), at most 5 per second
+  logitech/<t>.jpg  the Logitech image with its detections (/balloons/image), at most 5 per second
+  balloons.csv      the balloons (/balloons), 5 Hz
+  markers.yaml, ext_camera.yaml   the calibration files of this flight
   poses.csv         every ArUco pose (t, x, y, z, yaw, sigma)
   telemetry.csv     battery, height, temperature... at 2 Hz
   summary.json      counts, how often markers were seen, pose spread, battery, duration
@@ -9,6 +12,8 @@ Writes ~/tello_ws/sessions/<time>/:
 import csv
 import json
 import math
+import os
+import shutil
 import time
 from datetime import datetime
 from pathlib import Path
@@ -29,8 +34,19 @@ class SessionRecorder(Node):
         self.out = root / datetime.now().strftime("%Y%m%d_%H%M%S")
         (self.out / "frames").mkdir(parents=True, exist_ok=True)
         self.t0 = time.time()
+        (self.out / "logitech").mkdir(exist_ok=True)
+        repo = Path(os.environ.get("TELLO_REPO", str(Path.home() / "tello_ws/src/tello-balloon-hunter")))
+        for n in ("markers.yaml", "ext_camera.yaml"):   # tools/flight_video.py draws the room of THIS flight
+            if (repo / "config" / n).exists():
+                shutil.copy(repo / "config" / n, self.out / n)
         self.n_img = self.n_saved = 0
-        self.last_save = 0.0
+        self.last_save = {"frames": 0.0, "logitech": 0.0}
+        self.bal_last = 0.0
+        self.bal_f = open(self.out / "balloons.csv", "w", newline="")
+        self.bal_w = csv.writer(self.bal_f)
+        self.bal_w.writerow(["t", "diameter"] + [f"{c}_{k}" for c in ("red", "blue") for k in ("x", "y", "z", "stale")])
+        self.create_subscription(String, "/balloons", self.on_balloons, 10)
+        self.create_subscription(Image, "/balloons/image", lambda m: self.save_image(m, "logitech"), 1)
         self.poses = []
         self.tel_last = 0.0
         self.tel = []
@@ -56,25 +72,46 @@ class SessionRecorder(Node):
             [f"{time.time():.4f}", f"{m.linear.x:.3f}", f"{m.linear.y:.3f}", f"{m.linear.z:.3f}", f"{m.angular.z:.3f}"]), 50)
         self.ekf_f = open(self.out / "ekf.csv", "w", newline="")
         self.ekf_w = csv.writer(self.ekf_f)
-        self.ekf_w.writerow(["t", "x", "y", "z", "sigma_xy"])
-        self.create_subscription(PoseWithCovarianceStamped, "/ekf/pose", lambda m: self.ekf_w.writerow(
-            [f"{time.time():.4f}", f"{m.pose.pose.position.x:.4f}", f"{m.pose.pose.position.y:.4f}",
-             f"{m.pose.pose.position.z:.4f}", f"{max(m.pose.covariance[0], m.pose.covariance[7]) ** 0.5:.4f}"]), 50)
+        self.ekf_w.writerow(["t", "x", "y", "z", "sigma_xy", "yaw"])
+        self.create_subscription(PoseWithCovarianceStamped, "/ekf/pose", self.on_ekf, 50)
         # flush every 2 s: when the launch is killed, close() never runs (flight 225048 lost its last 40 s of poses)
-        self.create_timer(2.0, lambda: [f.flush() for f in (self.pose_f, self.tel_f, self.sent_f, self.cmd_f, self.ekf_f)])
+        self.create_timer(2.0, lambda: [f.flush() for f in (self.pose_f, self.tel_f, self.sent_f, self.cmd_f, self.ekf_f,
+                                                  self.bal_f)])
         self.get_logger().info(f"Recording the session in {self.out}")
 
     def on_img(self, m):
         self.n_img += 1
+        self.n_saved += self.save_image(m, "frames")
+
+    def save_image(self, m, folder):
+        """One image every 0.18 s at most (5 Hz), as JPEG: ~1 ms each."""
         now = time.time()
-        if now - self.last_save < 1.0:
-            return
-        self.last_save = now
+        if now - self.last_save[folder] < 0.18:
+            return False
+        self.last_save[folder] = now
         img = np.frombuffer(m.data, np.uint8).reshape(m.height, m.width, -1)
         if m.encoding == "rgb8":
             img = cv2.cvtColor(img, cv2.COLOR_RGB2BGR)
-        cv2.imwrite(str(self.out / "frames" / f"{now - self.t0:06.1f}.jpg"), img, [cv2.IMWRITE_JPEG_QUALITY, 85])
-        self.n_saved += 1
+        cv2.imwrite(str(self.out / folder / f"{now - self.t0:07.2f}.jpg"), img, [cv2.IMWRITE_JPEG_QUALITY, 80])
+        return True
+
+    def on_ekf(self, m):
+        p, q = m.pose.pose.position, m.pose.pose.orientation
+        yaw = math.atan2(2 * (q.w * q.z + q.x * q.y), 1 - 2 * (q.y * q.y + q.z * q.z))
+        sigma = max(m.pose.covariance[0], m.pose.covariance[7], 0.0) ** 0.5
+        self.ekf_w.writerow([f"{time.time():.4f}", f"{p.x:.4f}", f"{p.y:.4f}", f"{p.z:.4f}", f"{sigma:.4f}", f"{yaw:.4f}"])
+
+    def on_balloons(self, m):
+        now = time.time()
+        if now - self.bal_last < 0.18:
+            return
+        self.bal_last = now
+        b = json.loads(m.data)
+        row = [f"{now - self.t0:.3f}", b.get("diameter", "")]
+        for c in ("red", "blue"):
+            e = b.get(c)
+            row += [e["x"], e["y"], e["z"], int(e["stale"])] if e else ["", "", "", ""]
+        self.bal_w.writerow(row)
 
     def on_pose(self, m):
         p, q = m.pose.pose.position, m.pose.pose.orientation
@@ -114,6 +151,7 @@ class SessionRecorder(Node):
         self.sent_f.close()
         self.cmd_f.close()
         self.ekf_f.close()
+        self.bal_f.close()
 
 
 def main():

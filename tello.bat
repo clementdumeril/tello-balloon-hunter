@@ -3,6 +3,9 @@ rem Tello Balloon Hunter launcher (double-click, or from PowerShell in the repo 
 rem   tello.bat          real drone: (room map), ROS (driver, localizer, EKF, RViz), a window for the commands
 rem   tello.bat hunt     the balloon hunt: (room map), Logitech calibration, balloon detection, ROS, tello_hunt
 rem   tello.bat mock     fake drone, no Wi-Fi, no camera
+rem   tello.bat video    the video of the last flight (3D room, drone camera, Logitech), made after the flight
+rem RViz is OFF with the real drone (Dec 3: it takes 3 to 4 cores, the drone video got slow): add the word rviz to
+rem have it:  tello.bat hunt rviz
 rem The drone is switched ON as LATE as possible (Dec 1: twice its video froze after 1-2 min on the pad, warm):
 rem everything that does not need it runs first, then "switch the drone ON" -> Wi-Fi -> ROS -> takeoff.
 rem Written with goto and no "( ... )" blocks on purpose: a ")" in a message inside a block ends the block early
@@ -40,6 +43,11 @@ if /i "%MODE%"=="hunt" set "LAUNCH_ARGS=min_wall:=0.4 takeoff_height:=1.5"
 if /i "%MODE%"=="mock" set "LAUNCH_ARGS=mock:=true"
 if /i "%MODE%"=="mock" set "STEPS=1"
 set /a S=0
+set "RVIZ=false"
+if /i "%~2"=="rviz" set "RVIZ=true"
+if /i "%MODE%"=="mock" set "RVIZ=true"
+if /i "%MODE%"=="video" goto video
+set "LAUNCH_ARGS=%LAUNCH_ARGS% rviz:=%RVIZ%"
 
 cls
 echo.
@@ -156,7 +164,7 @@ if defined WIFI_KO exit /b 1
 rem ---------------------------------------------------------------- 7. ROS, then the hunt window at once
 :start_ros
 set /a S+=1
-echo %GO% [%S%/%STEPS%] ROS: driver, localizer, EKF, balloons, RViz  %LAUNCH_ARGS%
+echo %GO% [%S%/%STEPS%] ROS: driver, localizer, EKF, balloons  %LAUNCH_ARGS%
 start "Tello ROS - Ctrl+C here lands and stops everything" wsl.exe bash -c "%ROS_ENV% && ros2 launch tello_driver real.launch.py %LAUNCH_ARGS%; echo; read -p 'ROS stopped. Press ENTER to close.'"
 echo %OK% ROS window opened  (Ctrl+C in it lands the drone and stops everything)
 if /i not "%MODE%"=="hunt" goto commands
@@ -165,6 +173,7 @@ echo.
 echo %B%  Ready.%N% The "Tello hunt" window waits for the drone (video + telemetry), then asks for ENTER:
 echo  press it %B%straight away%N% (the drone heats up on the ground). Any key in that window lands the drone.
 echo  Show the balloon only once the drone holds its position facing the marker 39 wall.
+echo  After the flight: Ctrl+C in the ROS window, then   .\tello.bat video   makes the video of the flight.
 echo.
 goto end
 
@@ -173,6 +182,19 @@ rem ---------------------------------------------------------------- a window fo
 timeout /t 8 /nobreak >nul
 start "Tello commands" wsl.exe bash -c "%ROS_ENV% && cd %WS% && echo && echo '  ros2 run tello_driver tello_teleop          fly by hand (t take off, g land)' && echo '  ros2 run tello_driver tello_goto 49 35      mission: in front of 49, then 35' && echo '  ros2 run tello_driver tello_hunt            the balloon hunt (better: tello.bat hunt)' && echo '  python3 tools/flight_report.py --band 1.45 2.15   after the flight' && echo && exec bash"
 echo %OK% commands window opened
+goto end
+
+rem ---------------------------------------------------------------- the video of the last flight
+:video
+for /f "delims=" %%p in ('wsl.exe wslpath -a "%~dp0."') do set "WREPO=%%p"
+echo %GO% making the video of the last flight  (about as long as the flight) ...
+wsl.exe bash -c "cd '%WREPO%' && python3 tools/flight_video.py --out logs/videos/last_flight.mp4"
+if errorlevel 1 goto video_ko
+echo %OK% logs\videos\last_flight.mp4
+start "" "%~dp0logs\videos\last_flight.mp4"
+goto end
+:video_ko
+echo %KO% no video (see above)
 goto end
 
 rem ---------------------------------------------------------------- subroutine: the USB dongle on the Tello Wi-Fi

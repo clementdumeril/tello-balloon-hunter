@@ -120,6 +120,9 @@ class Mission(Node):
         self.tel, self.tel_t = {}, 0.0
         self.p0 = None
         self.t_start = time.time()
+        self.f_log = open(out / "mission.csv", "w", newline="")
+        self.w_log = csv.writer(self.f_log)
+        self.w_log.writerow(["t", "text"])
         self.f_pose = open(out / "poses.csv", "w", newline="")
         self.w_pose = csv.writer(self.f_pose)
         self.w_pose.writerow(["t", "x", "y", "z", "yaw", "t_image"])
@@ -193,6 +196,9 @@ class Mission(Node):
     # ---------------------------------------------------------------- helpers
     def say(self, text):
         print(f"\r{text}\r", flush=True)
+        if not self.f_log.closed:   # kept after the window is closed; shown in tools/flight_video.py
+            self.w_log.writerow([f"{time.time():.3f}", text])
+            self.f_log.flush()
 
     def spin(self, seconds):
         end = time.time() + seconds
@@ -454,7 +460,7 @@ class Mission(Node):
                  f"yaw {math.degrees(self.p0[3]):.0f} deg.")
 
     def close(self):
-        for f in (self.f_pose, self.f_cmd, self.f_tel, self.f_sent):
+        for f in (self.f_pose, self.f_cmd, self.f_tel, self.f_sent, self.f_log):
             f.close()
         (self.out / "failed_segments.txt").write_text(" ".join(map(str, self.failed_segments)))
 
