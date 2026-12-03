@@ -500,17 +500,16 @@ class TelloDriver(Node):
                                                "(require_video:=false to override)")
             self.get_logger().error(res.message)
             return res
-        # a bad Wi-Fi link to the drone (Dec 1: the USB dongle starved by the Logitech on the same bus): the video
-        # froze, then the telemetry; good flights had 25-30 images/s, the failed ones 4-9. Refuse to take off.
+        # video too slow or telemetry stuck: refuse to take off. Good flights had 25-30 images/s, the failed ones
+        # 4-9 (Dec 3: 24 with ROS alone, 9 with RViz + the Logitech; RViz used 3 to 4 of the 8 cores).
         link = None
         if not self.mock and time.time() - self.state_change_t > 3.0:
             link = f"the drone's telemetry has not changed for {time.time() - self.state_change_t:.0f} s"
         elif not self.mock and self.require_video and 0 < self.video_fps < self.min_video_fps:
             link = f"the drone's video comes at {self.video_fps:.0f} images/s (normal 25-30)"
         if link:
-            res.success, res.message = False, (f"{link}: Wi-Fi link to the drone too weak, takeoff refused. Plug the "
-                                               "Wi-Fi dongle and the Logitech on DIFFERENT USB ports, dongle near the "
-                                               "drone; switch the drone off and on")
+            res.success, res.message = False, (f"{link}: takeoff refused. Close RViz and the heavy programs, switch "
+                                               "the drone off, let it cool, on, and start again")
             self.get_logger().error(res.message)
             return res
         self.failsafe_landing = False

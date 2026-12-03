@@ -42,10 +42,6 @@ UDP_IMG = ("127.0.0.1", 9871)  # the annotated image (JPEG) for RViz
 
 def open_cam(idx, w=1280, h=720):
     cap = cv2.VideoCapture(idx, cv2.CAP_DSHOW)
-    # MJPEG, not the default raw YUY2 (Dec 1): raw 1280x720 is ~55 MB/s, nearly a whole USB 2 bus, ~8 images/s;
-    # the Tello Wi-Fi dongle on the same bus was starved (Tello video 6-9 images/s instead of 25-30, frozen
-    # pictures, frozen telemetry). MJPEG: ~10x less, 30 images/s. Set BEFORE the size.
-    cap.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*"MJPG"))
     cap.set(cv2.CAP_PROP_FRAME_WIDTH, w)
     cap.set(cv2.CAP_PROP_FRAME_HEIGHT, h)
     if not cap.isOpened():
@@ -59,8 +55,7 @@ def open_cam(idx, w=1280, h=720):
     v = int(cap.get(cv2.CAP_PROP_FOURCC))
     fmt = "".join(chr((v >> 8 * k) & 0xFF) for k in range(4)) if v > 0 else "?"
     size = f"{img.shape[1]}x{img.shape[0]}" if ok else "no image"
-    print(f"camera {idx}: {fmt} {size}, {fps:.0f} images/s" + ("" if fps > 20 else
-          "  <- slow: raw format? it may starve the Tello Wi-Fi dongle on the same USB bus"))
+    print(f"camera {idx}: {fmt} {size}, {fps:.0f} images/s")
     return cap
 
 
@@ -250,6 +245,7 @@ def open_source(a):
 
 
 def cmd_detect(a):
+    cv2.setNumThreads(1)   # Dec 3: 8 threads took 2.7x the CPU for the same speed; the drone's video needs the cores
     calib = Path(a.calib)
     cal = yaml.safe_load(calib.read_text()) if calib.exists() else None
     if cal is None:
