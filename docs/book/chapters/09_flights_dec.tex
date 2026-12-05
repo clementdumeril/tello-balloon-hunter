@@ -1,0 +1,164 @@
+\chapter{The flights of December 3 and 4: from a crash to three hits}\label{ch:dec}
+
+On December 3 the hunt landed by itself after 53~s. On December 4, after the fixes of this chapter and four
+parameters changed in \file{tello.bat}, it hit three balloons in one flight. This chapter tells what went wrong,
+what was changed (and what was \emph{not}), and what the last flight measured, so that the next person knows where
+the remaining problems are.
+
+\section{December 3: three problems found in one flight}
+
+\paragraph{1. The video delay.} The drone's images arrived 5 to 10~s late; the EKF, which assumes 0.20~s, refused
+257 of 538 poses; then \code{djitellopy}'s reading thread died and the camera failsafe landed the drone at 52.7~s.
+The cause and the new reader are in Section~\ref{sec:video}.
+
+\paragraph{2. The date clock of WSL jumps.} \code{time.time()} and the ROS clock step by $\pm$1--2~s about every
+30~s in WSL (time synchronisation). Every timer and every ``how long since\dots'' in the code used that clock, and so
+did \code{djitellopy}: its rc throttle and \code{send\_command\_with\_return} compute
+\code{time.sleep(t\_next - time.time())}, which raises \code{ValueError} when the clock went back. The fix uses the
+clock that never jumps, everywhere:
+\begin{itemize}[itemsep=1pt]
+\item \file{core/steady.py} (new): \code{steady\_timer(node, period, cb)} creates a ROS timer on
+\code{ClockType.STEADY\_TIME}; \code{SteadyTime} is a stand-in for the \code{time} module whose \code{time()} is
+\code{time.monotonic()}.
+\item The driver sets \code{djitellopy.tello.time = SteadyTime}, so \code{djitellopy}'s own waits use it too.
+\item \code{time.monotonic()} replaces \code{time.time()} in the driver, the safety layer (its default clock), the
+EKF node, the balloons node, the teleop, the ArUco localizer (its 4 ``age'' computations), the missions, and the
+fake drone. The CSV logs keep the date (\code{time.time()}) so they can be matched with other files;
+\file{tracking.csv} of the strike and the hunt gained a column \code{t\_steady} used for the ``closest
+approach'' search.
+\end{itemize}
+Measured on the fake drone with the date clock stepped back 1.7~s every 20~s (an \code{LD\_PRELOAD} shim):
+\begin{center}\small
+\begin{tabular}{@{}lll@{}}
+\toprule
+Longest silence & before & after \\
+\midrule
+rc commands to the drone & 1.75~s & 0.18~s \\
+telemetry & 1.87~s & 0.21~s \\
+video & 1.88~s & 0.12~s \\
+EKF output & 1.73~s & 0.04~s \\
+\bottomrule
+\end{tabular}
+\end{center}
+A simulated hunt with the same clock steps hit its 4 red balloons.
+
+\paragraph{3. Windows drops the drone's Wi-Fi.} Windows disconnects a network without internet about 65~s after
+connecting to it (7 times in 4 days), and comes back only 70~s later. \file{tools/wifi\_keep.bat} (new), started
+minimised by \file{tello.bat}, checks every second that the USB dongle is on the drone's network and reconnects at once.
+It stops by itself after 2~minutes without the drone. Setting the profile to manual connection was tried and is
+\emph{not} a fix: manual connections were followed by resets of the USB card.
+
+\paragraph{Two more things on the PC.} Below about 20~\% of battery, Windows' Battery Saver came on and the video
+fell to 1--5 images/s; closing the lid put the PC to sleep. Fly with the charger plugged in and the lid open.
+
+\section{December 4: markers, height, hold point, heading}\label{sec:dec4}
+
+\paragraph{Markers 49 and 22} fell and were stuck back; they were measured again with the Logitech
+(Section~\ref{ch:aruco}, file \file{config/markers.yaml}): 49 moved 11.8~cm, 22 moved 4.8~cm down. The other markers,
+the pad and the zone were not touched.
+
+\paragraph{Ground check} (drone on the floor, motors off, ROS and the Logitech running, 140~s): the delay stayed
+under 0.3~s and the longest gap was 0.7~s, but the median rate was only 11 images/s (57 catch-ups). In flight the
+rate was twice that (20--24 images/s), so it was not investigated further.
+
+\paragraph{Flight 1: code defaults (1.50~m, pad + 0.22~m, heading $-90^\circ$).} Right after the start the drone moved
+forward, pitched its nose down, and the markers of the 46 wall, already at the top edge of the image, left it: 6~s
+without a pose. It flew back blind above the pad, turned to the 39 wall, saw \emph{one} marker (the mission says
+``\textasciitilde 1 markers in view''), lost it again for 18~s and spun a full turn. It ended just outside the zone,
+where every leg was refused, and landed when one wrong pose put it 0.4~m lower (``height 1.14~m outside
+[1.15, 2.45]''). The camera model of Section~\ref{sec:hunt} reproduces both losses.
+
+\paragraph{The camera model as a design tool.} The same pinhole model (Tello intrinsics
+$f_x = 910$, $f_y = 913$ for $960\times720$, so $55.6^\circ \times 43^\circ$; a marker counts if its 4 corners are
+20~px inside the image, it faces the camera and is closer than 3.5~m) was run for several heights, hold points and
+headings, with the nose level and 5 or 10$^\circ$ down (the pitch while the drone moves):
+\begin{center}\small
+\begin{tabular}{@{}lccc@{}}
+\toprule
+Hold point, height, heading & markers, level & nose 10$^\circ$ down & seen in flight \\
+\midrule
+pad + 0.22~m, 1.30~m, $-90^\circ$ & 1 & 0 & 0--1 \\
+pad + 0.22~m, 1.80~m, $-90^\circ$ & 2 & 2 & \\
+$(0.00, 1.70)$, 1.80~m, $-90^\circ$ & 8 & 4 & 3--5 \\
+$(0.00, 1.70)$, 1.80~m, $-120^\circ$ & 8 & 6 & 3--8 \\
+\bottomrule
+\end{tabular}
+\end{center}
+The model is about twice too optimistic in absolute numbers, but it ranks the choices correctly. A hold point at
+$(-0.5, 2.2)$ looked better from the hold point itself (11 markers) but the model showed 0 markers at the end of the
+straight leg there (still facing the 46 wall from 0.75~m): the path and the turn must be checked, not only the
+point. $(0.00, 1.70)$ keeps at least 4 markers on the leg, in the turn and at the hold.
+
+\paragraph{Flight 2: 1.80~m, hold $(0.00, 1.70)$, heading $-90^\circ$.} No loss of markers at all (1095 poses, no gap),
+the hold within 3~cm. The red balloon was held \emph{behind} the drone, at $(-0.20, 2.24)$; the drone dashed
+backwards 0.85~m, reached 12~cm from the planned end, then one pose jumped 47~cm in 0.15~s (the drone's own
+velocity says 0.1--0.3~m/s; someone was 27~cm under it) and the zone guard landed it.
+
+\paragraph{Flight 3: the same, heading $-120^\circ$ (the corner).} Three balloons hit:
+\begin{center}\small
+\begin{tabular}{@{}lllll@{}}
+\toprule
+& balloon at & dash & closest approach & \\
+\midrule
+1 & $(0.10, 2.44, 1.82)$ & 1.02~m in 3.4~s & 18~cm & HIT \\
+2 & $(0.47, 2.63, 1.76)$ & 1.02~m in 3.4~s & 28~cm & counted HIT (contact is below \textasciitilde 25~cm) \\
+3 & $(-0.31, 0.87, 1.88)$ & 1.38~m in 4.5~s & 14~cm & HIT, the balloon moved 55~cm \\
+4 & $(0.13, 1.12, 1.66)$ & 0.72~m in 2.5~s & --- & landed during the way back \\
+\bottomrule
+\end{tabular}
+\end{center}
+0.2~s from ``balloon ready'' to the start of the dash. 2142 poses at 28--30~Hz, no gap above 0.3~s. Video 14--30
+images/s (median 23.8). Battery 70~\% $\to$ 47~\% in 92~s, drone at 77~$^\circ$C.
+
+\section{What the last flight says to improve}
+
+The tracking error (distance between the planned and the estimated position) per phase of flight 3:
+\begin{center}\small
+\begin{tabular}{@{}lrrr@{}}
+\toprule
+Phase & median & worst 10~\% & pose jumps $>$12~cm \\
+\midrule
+hold & 6~cm & 12~cm & 1 \\
+leg to the hold point & 9~cm & 42~cm & 4 \\
+dash & 20~cm & 37~cm & 6 \\
+back (after the dash) & 35~cm & 86~cm & 12 \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\begin{enumerate}[itemsep=2pt]
+\item \textbf{The way back after a dash is the weak phase}, and it caused the last landing: the drone backed at up
+to 1.2~m/s (command $-0.85$ forward), two poses jumped 43 and 53~cm, the estimate ended near the back wall and
+the zone guard landed the drone. A slower ``back'' leg, and refusing in the EKF a pose that moves faster than the
+drone can (the telemetry gives its own velocity \code{vgx}, \code{vgy}), would address it.
+\item \textbf{Pose jumps happen when the drone moves fast}, most likely motion blur in a dim room. More light
+shortens the exposure.
+\item \textbf{The 4th balloon was attacked 0.2~s after the 3rd hit}, from where the drone was, not from the hold
+point. Waiting to be back at the hold point would start every dash from a known place.
+\item \textbf{The climb takes 18~s} (takeoff to 1.75~m): battery and heat for nothing.
+\item \textbf{The battery}: about two such flights per battery.
+\item \textbf{The hit test is generous}: balloon 2 was counted at 28~cm. Only balloon 3 has a movement measured by
+the Logitech.
+\item \textbf{Hold the balloon in front of the drone} (between it and the 39 wall): balloons 1 and 2 were behind it.
+It worked, backwards, but the drone keeps more markers in view going forward.
+\item \textbf{The video recording of a flight} keeps at most 5 drone images per second
+(\file{core/session\_recorder.py}, on purpose, to keep the PC free): the drone camera panel of
+\file{tools/flight\_video.py} looks jerky although the drone received 20--30 images/s.
+\end{enumerate}
+
+\section{The team's webcam pose tool and the two world frames}
+
+The branch \code{webcam-aruco-pose} adds \file{tools/calibrate\_webcam.py}, \file{tools/capture\_calib\_photos.py}
+and \file{tools/camera\_pose\_world.py}: a chessboard calibration of the webcam and its pose from the markers of two
+walls, with the \emph{world origin at the centre of marker 46}: $X$ out of its wall, $Y$ along the wall (to the
+right as seen from the front), $Z$ up. The flight code uses the \topic{map} frame of \file{config/markers.yaml}
+(origin on the floor, defined from marker 49 on November 11). Marker 46 is at $(-1.249, 1.333, 1.549)$ in
+\topic{map}, and its axes are those of \topic{map} within 2$^\circ$, so
+$$
+\mathbf p_{46} \approx \mathbf p_{\text{map}} - (-1.249,\ 1.333,\ 1.549),
+$$
+and exactly $\mathbf p_{\text{map}} = \mathbf R_{46}\,\mathbf p_{46} + \mathbf t_{46}$ with $\mathbf R_{46}$, $\mathbf t_{46}$ the
+entry of marker 46 in \file{markers.yaml} (columns of $\mathbf R_{46}$ reordered as $(z, x, y)$ of the marker). The
+flight code does not use this tool: \file{tools/ext\_camera.py locate} already gives the Logitech's pose in
+\topic{map} from all the markers it sees. Moving the flight code to the marker-46 frame would change every
+coordinate of the map, the pad, the zone and the hunt parameters, and was not done.

@@ -284,6 +284,19 @@ not move between attacks keeps the same markers in the same place of the image (
 the EKF), starts every dash from a known point, and is easy for the team to watch. Marker 39 is low (1.55~m): from
 2.08~m it is inside the camera model's $\pm15^\circ$ vertical field only from about 2~m away, hence the distance.
 
+\paragraph{From the pad (December 2).} Again at the team's request the hold point is now found from the takeoff pad,
+not typed in: after the climb the drone moves \code{standby\_forward} = 0.20~m straight ahead (towards the 46 wall,
+the way it faces on the pad), then turns left to $-90^\circ$. When the markers are lost for \code{lost\_search} = 3~s
+it flies back \emph{blind} above the pad (dead reckoning on its last known position) and turns slowly until it sees
+markers again. These are the code defaults since commit \code{e88a904}.
+
+\paragraph{The first winning flight (December 4).} The defaults fly at 1.50~m, 1.3~m from the 39 wall. On the
+first flight of December 4 the drone saw \emph{one} marker there and lost its position twice (6~s and 18~s,
+Section~\ref{sec:dec4}). \file{tello.bat hunt} now overrides four parameters, without changing the code: the
+drone climbs to 1.80~m, holds at $(0.00, 1.70)$ (0.4~m further from the 39 wall), and keeps the heading
+$-120^\circ$ (30$^\circ$ right of $-90^\circ$, towards the corner of the 39 and 46 walls, so markers of
+\emph{two} walls are in view). With these settings it hit 3 balloons out of 4 with no loss of markers.
+
 \begin{center}\small
 \begin{tabularx}{\textwidth}{@{}l l X >{\raggedright\arraybackslash}p{4.6cm}@{}}
 \toprule
@@ -291,7 +304,8 @@ Heading & Used & Walls in front & Markers in view (camera model below, $z = 2.08
 \midrule
 $-90^\circ$ & Nov 20--23 & $y = 0$: 49, 21, 22, 47, 12 & $\approx 5.5$ on average over the old patrol band \\
 $-135^\circ$ & Nov 24--29 & $y = 0$ (49, 21, 22, 47, 12) and $x = -1.25$ (46, 17, 23, 24) & $\approx 7$ on average over the old patrol band \\
-$-90^\circ$ & since Nov 30 & $y = 0$: 49, 21, 22, 12, 11, 9, 39, 47, 41 & 9 at the standby point $(-0.20, 2.00, 2.08)$ \\
+$-90^\circ$ & Nov 30--Dec 4 & $y = 0$: 49, 21, 22, 12, 11, 9, 39, 47, 41 & 9 at the standby point $(-0.20, 2.00, 2.08)$; 1--3 at the pad + 0.2~m, 1.50~m \\
+$-120^\circ$ & since Dec 4 (\file{tello.bat}) & corner: $y = 0$ (39, 47, 21, 22, 9) and $x = -1.25$ (17, 19, 20, 8) & 8 at $(0.00, 1.70, 1.80)$, 6 with the nose 10$^\circ$ down; 3--8 seen in flight \\
 \bottomrule
 \end{tabularx}
 \end{center}
@@ -308,7 +322,10 @@ Calls \code{Strike.\_\_init\_\_} (so \code{v\_max} 0.8, \code{a\_max} 1.0, \code
 Parameter & Default & Meaning \\
 \midrule
 \endhead
-\code{face\_yaw\_deg} & $-90$ & the heading kept all flight: the $y = 0$ wall of marker 39 \\
+\multicolumn{3}{@{}p{\linewidth}@{}}{\footnotesize Defaults of the code (commit \code{e88a904}). \file{tello.bat hunt}
+(December 4) runs \code{tello\_hunt --ros-args -p standby\_z:=1.8 -p standby\_x:=0.0 -p standby\_y:=1.7
+-p face\_yaw\_deg:=-120.0} and launches ROS with \code{takeoff\_height:=1.8}.} \\[2pt]
+\code{face\_yaw\_deg} & $-90$ & the heading kept all flight: the $y = 0$ wall of marker 39 (\file{tello.bat}: $-120$, the corner) \\
 \code{diameter} & 0.20~m & balloon diameter, replaced by the camera's \code{--diameter} received on \topic{/balloons}; \code{balloon\_r} = 0.10~m, contact when the centres are closer than \code{CAGE\_R} + \code{balloon\_r} = 0.20~m \\
 \code{wait\_timeout} & 180~s & hold this long without a red balloon: land (was \code{patrol\_timeout}) \\
 \code{confirm} & 1.0~s & the red balloon must be stable this long \\
@@ -317,10 +334,13 @@ Parameter & Default & Meaning \\
 \code{hold} & 2.0~s & hover there (the external camera says whether the balloon moved) \\
 \code{z\_reach} & $-1$ & a balloon centre at most this far above/below the band is reachable; $< 0$: \code{CAGE\_R} + \code{balloon\_r} $- 0.05$ = 0.15~m (contact distance minus 5~cm for the tracking) \\
 \code{blue\_clear} & 0.5~m & the blue balloon must be farther than this from the dash line \\
-\code{repeat} & false & after an attack, go back to the standby point instead of landing \\
-\code{standby\_x} & $-0.20$~m & the standby point: in front of marker 39 ($x = -0.20$)\dots \\
-\code{standby\_y} & 2.00~m & \dots 2~m from its wall ($y = 0$) \\
-\code{standby\_z} & 2.08~m & its height (marker 35), capped at \code{z\_lim[1]} $- 0.05$ = 2.10~m; also the height held during the turn \\
+\code{repeat} & true & after an attack, go back to the standby point and wait again \\
+\code{standby\_forward} & 0.20~m & the standby point is the pad (\file{config/home.yaml}) plus this distance in the direction the drone faces on the pad (the 46 wall) \\
+\code{standby\_x}, \code{standby\_y} & $-99$ & $> -50$: the standby point given by hand instead (\file{tello.bat}: $(0.0, 1.7)$) \\
+\code{standby\_z} & 1.50~m & its height, capped at \code{z\_lim[1]} $- 0.05$; also the height held during the turn (\file{tello.bat}: 1.80~m) \\
+\code{lost\_search} & 3.0~s & markers lost this long: stop searching on the spot, fly back blind above the pad \\
+\code{hunt\_lost\_timeout} & 40~s & markers lost this long in all (search + blind return): land \\
+\code{blind\_command} & 0.15~m/s & the command of the blind return (the driver's \code{blind\_speed}) \\
 \code{cam\_hfov\_deg}, \code{cam\_vfov\_deg} & 60, 30 & camera model for the marker count (vertical: only markers well inside the image) \\
 \code{see\_max} & 3.5~m & markers farther are not counted \\
 \bottomrule

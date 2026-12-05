@@ -59,6 +59,21 @@ the chapters mark them \textcolor{OliveGreen}{\textbf{[Fixed in v1.1]}}.
   lowest point over the east furniture 2.08\,m, maximum $x$ 0.77\,m.
 \end{itemize}
 
+\section{Changes in version 1.5}\label{sec:v15}
+
+Code of December 3--4 (branch \code{flight-dec3}, merged into \code{main}). Chapter~\ref{ch:dec} tells the story and
+the numbers; the chapters below were updated where they had become stale.
+\begin{enumerate}[leftmargin=*]
+\item \textbf{Video}: \file{core/video\_reader.py} rewritten; it reads the socket itself, knows the age of every
+  image and never shows one older than 0.3~s (Section~\ref{sec:video}).
+\item \textbf{Clock}: \code{time.monotonic()} and steady ROS timers everywhere (new \file{core/steady.py}),
+  \code{djitellopy} patched to use it; WSL's date clock steps back 1--2~s.
+\item \textbf{Wi-Fi}: \file{tools/wifi\_keep.bat}, started by \file{tello.bat}, reconnects the dongle at once.
+\item \textbf{Hunt settings in \file{tello.bat}}: 1.80~m, hold point $(0.00, 1.70)$, heading $-120^\circ$ (no code
+  change; Section~\ref{sec:hunt}); Logitech index \code{CAM=0}; balloon diameter 0.30~m.
+\item \textbf{Markers 49 and 22} measured again after they fell (Chapter~\ref{ch:aruco}).
+\end{enumerate}
+
 \section{Changes in version 1.4}\label{sec:v14}
 
 Code from commit \code{3931008} (November 19) to \code{049546a} (November 30), the lint cleanup of

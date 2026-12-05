@@ -2,7 +2,7 @@
 
 This book documents every Python file of the \code{tello-balloon-hunter} repository (version 1.0: commit
 \code{aab4639}; version 1.1 adds the four safety fixes listed in Appendix~\ref{app:review}; version 1.4, the balloon
-hunt and the external camera, Chapter~\ref{ch:balloons}). This chapter is the map: what the drone measures, which programs run,
+hunt and the external camera, Chapter~\ref{ch:balloons}; version 1.5, the low-latency video, the steady clock and the flights of December 3--4, Chapter~\ref{ch:dec}). This chapter is the map: what the drone measures, which programs run,
 what they send to each other, and in which order to read the rest of the book. Every later chapter goes down
 to the level of single functions.
 
@@ -121,7 +121,7 @@ Topic / service & Type & Publisher & Subscribers \\
 \begin{figure}[h]
 \centering
 \includegraphics[width=0.62\textwidth]{figures/tf_tree.pdf}
-\caption{The TF tree. \code{map} is the room: origin on the floor under marker 49, $z$ up. The fixed external
+\caption{The TF tree. \code{map} is the room: origin on the floor under marker 49 as it was on November 11 (49 was stuck back 12~cm to the right on December 4), $z$ up. The fixed external
 camera hangs directly under \code{map} (Chapter~\ref{ch:balloons}).}
 \label{fig:tf-tree}
 \end{figure}

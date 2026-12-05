@@ -295,7 +295,7 @@ The heart of the node, at 20 Hz:
 \begin{lstlisting}
 if self.busy.locked():
     return                      # takeoff / land running: rc would interfere
-rc = self.rc_target if time.time() - self.last_cmd < self.cmd_timeout else (0, 0, 0, 0)
+rc = self.rc_target if time.monotonic() - self.last_cmd < self.cmd_timeout else (0, 0, 0, 0)
 flying = self.tello.is_flying
 hgt, vz = self.safety.height_and_rate(self.state.get("tof"), flying)
 if self.climb_target is not None and flying:
@@ -923,64 +923,102 @@ read the same file, so a launch with \code{flight\_zone:=3d} switches enforcemen
 
 \subsection{Why}
 
-\code{djitellopy}'s \code{BackgroundFrameRead} opens \code{udp://0.0.0.0:11111} with PyAV/FFmpeg defaults made for
-smooth playback: input buffering, a long stream analysis at start, frame-threaded decoding (each thread holds
-images back), no read timeout, and a huge UDP FIFO. When the decoder is slower than the 30 images/s the drone sends
-(CPU busy with RViz and ArUco), packets pile up in that FIFO and the delay \emph{grows} without bound; on Nov 12 the
-RViz image was a minute late, and a late image means a late pose for the EKF. The class
-\code{LowLatencyReader} keeps the same interface (\code{.frame}, \code{.stop()}) but never lets the delay grow.
+\code{djitellopy}'s \code{BackgroundFrameRead} lets FFmpeg receive the video: the images wait in FFmpeg's UDP
+buffer (5~MB) and are \emph{all} decoded and converted, in order. When the PC decodes fewer than the 30 images/s
+the drone sends, the delay grows without limit. On November 12 the RViz image was a minute late. On the flight of
+December 3 (\code{hunt\_20261203\_113011}) the images reached 5 to 10~s of delay. The EKF assumes 0.20~s, so it
+refused 257 of the 538 poses. When the buffer finally overflowed, \code{djitellopy}'s reading thread died
+(\code{OSError 5}), no image came for 5~s and the driver's camera failsafe landed the drone at 52.7~s.
+\code{djitellopy} is a community library (MIT licence), not DJI's: nothing in it bounds the delay.
 
-It is \textbf{off by default} (\code{low\_latency\_video:=false}): on Nov 13 it failed to open the real stream
-(\code{InvalidDataError} in a loop); it was only validated on a synthetic H.264 stream (p90 latency 49 ms against
-60 ms, max 68 against 120 ms).
+The class \code{LowLatencyReader} keeps the same interface (\code{.frame}, \code{.stop()}) but never shows an old
+image. It was rewritten on December 3 and is used when the driver is launched with \code{low\_latency\_video:=true}
+(the launch default is still \code{false}; \file{tello.bat hunt} sets it).
 
 \subsection{How}
 
 \begin{itemize}[itemsep=1pt]
-\item \textbf{URL} \code{udp://@0.0.0.0:11111?overrun\_nonfatal=1\&fifo\_size=8000}: the FIFO counts 188-byte units,
-so 1.5 MB, about 1.5--3 s of 2--4 Mbit/s video; when full, data is dropped instead of delaying everything.
-\item \textbf{Format options} \code{fflags=nobuffer}, \code{probesize=32768}, \code{analyzeduration=0}; codec flag
-\code{low\_delay}; never frame threading (+260 ms measured).
-\item \textbf{Timeouts} \code{(10 s open, 1 s read)}: after a Wi-Fi drop the read fails, the container is closed
-(freeing the port) and reopened after 0.3 s by the reader's own thread.
-\item \textbf{Only the newest image} is kept, and converted to RGB only when read.
-\item \textbf{Catch-up}: the reader measures how long it waited for each packet.
+\item \textbf{It reads the UDP socket itself} (port 11111, 1~MB kernel buffer) and gives the bytes to FFmpeg's
+H.264 \emph{parser}, which cuts them into images, then to the decoder (slice threads only: frame threads hold
+images back, +260~ms measured; flag \code{low\_delay}).
+\item \textbf{The age of every image is known.} The Linux kernel stamps each UDP packet when it \emph{arrives}
+(\code{SO\_TIMESTAMPNS}), so the time an image waited on this PC is measured. The stamp is on the date clock; it is
+converted to \code{time.monotonic()}, and a packet stamped just before a step of the date clock is converted
+with the previous offset.
+\item \textbf{An image older than} \code{MAX\_AGE} = 0.3~s (plus the parser's one-image wait, 0.033~s, plus twice
+the decode time) \textbf{is never shown} (counted in \code{hidden}).
+\item \textbf{Catching up.} ``This PC is late'' is measured on the packet just read: $\text{lag} = t_{now} -
+t_{\text{arrival}}$. Above \code{MAX\_AGE}, the images are still decoded but not shown: decoding is about 10 times
+faster than the video, so 0.4~s of images takes about 40~ms. When that cannot work, the packets are
+\emph{skipped without decoding} up to the next key frame. ``Cannot work'' means one of these:
+\begin{itemize}[itemsep=0pt]
+\item decoding is slower than \code{FAST} = 0.015~s per image (median of the last 15, so one freeze of the PC does not count);
+\item the lag is above \code{MAX\_LAG} = 1.0~s;
+\item the PC has been late for more than \code{CATCH\_UP} = 0.2~s.
+\end{itemize}
+\item \textbf{Nothing is shown without a key frame} (an H.264 IDR unit after the SPS): after a skip the decoder would
+rebuild old parts of the picture. With no key frame there is no image, and the driver's failsafe (hover after 1~s,
+land after 5~s) does its job.
+\item \textbf{The thread never dies}: any exception is logged, the socket closed and reopened after 0.3~s.
 \end{itemize}
 
-\func{LowLatencyReader.\_\_init\_\_}{(url=URL, low\_latency=True, log=None, ...)}
-Stores the settings (the defaults are the benchmarked ones; the other arguments exist for experiments), sets the
-same black $400\times300$ placeholder as \code{djitellopy} (skipped by the driver), zero counters, and starts the
-daemon thread \code{\_run}.
+\begin{keypoint}
+The first version measured ``late'' from the \emph{first} packet of an image. A 0.3~s pause of the Wi-Fi then
+looked like a slow PC, and up to 1~s of good images was thrown away. Measuring on the packet just read fixed it.
+\end{keypoint}
+
+Measured on a fake H.264 stream (old reader against new):
+\begin{center}\small
+\begin{tabular}{@{}lll@{}}
+\toprule
+Case & \code{djitellopy} & \code{LowLatencyReader} \\
+\midrule
+Normal stream & 29.9 images/s & 29.9 images/s \\
+Wi-Fi pause of 0.35~s: longest gap & 0.97~s & 0.38~s \\
+PC freezing 0.35~s every 1.1~s & 16.9 images/s, gap 0.72~s & 23.9 images/s, gap 0.39~s \\
+Slow PC, 45~ms per image & 21 images/s (delay grows) & 19 images/s, never late \\
+\bottomrule
+\end{tabular}
+\end{center}
+On the real drone (December 4, three flights): 11 to 26 images/s in flight (median 20--24), the newest image at
+most 0.71~s old, no video failsafe; in the last two flights the poses had no gap above 0.3~s. On the ground with ROS and the Logitech
+running, the median was only 11 images/s with 57 catch-ups in 140~s: the PC, not the drone, is the limit there.
+
+\begin{review}
+A lost Wi-Fi packet does not reopen the stream: FFmpeg shows a damaged picture up to the next key frame, as
+\code{djitellopy} does. \code{errors} counts only part of them (FFmpeg conceals most losses), so ``0 damaged''
+in the ground check means nothing.
+\end{review}
+
+\func{LowLatencyReader.\_\_init\_\_}{(port=11111, log=None, max\_age=MAX\_AGE)}
+Stores the settings, the date-to-steady clock offset, the black $400\times300$ placeholder of \code{djitellopy}
+(skipped by the driver) and zero counters, and starts the daemon thread \code{\_run}.
 
 \func{frame}{(property) -> np.ndarray}
-Takes the newest decoded \code{av.VideoFrame} under the lock (and clears it), converts it to an RGB array outside
-the lock, and stores it as \code{\_frame} unless an even newer one was decoded meanwhile. Returns \code{\_frame}:
-the \emph{same object} until a newer image exists, which is what \code{poll\_video}'s identity test relies on.
+Takes the newest decoded \code{av.VideoFrame} under the lock (and clears it) and converts it to RGB outside the
+lock. Returns the \emph{same object} until a newer image exists, which is what the driver's identity test relies on.
 
-\func{stop}{(wait=2.0) -> None}
-Raises \code{stopped} and joins the thread for up to 2 s. Only the reader thread may close the FFmpeg container
-(closing it from another thread while it decodes crashes the process); it notices the flag within the 1 s read
-timeout.
+\func{age}{() -> float}
+Seconds since the newest shown image arrived on this PC (\code{inf} before the first one). The driver publishes
+it as \code{video\_age} in the telemetry; it feeds the camera failsafe.
 
 \func{stats}{() -> dict}
-Frames decoded, mean decode time (ms), reconnections, skipped packets, number of catch-ups.
+Images decoded, mean decode time (ms), \code{skipped}, \code{hidden}, \code{catch\_ups}, \code{errors},
+\code{key\_interval} (s between the last two key frames).
 
-\func{\_close}{() -> None},\quad \func{\_open}{() -> (container, stream)},\quad \func{\_decode}{(packet) -> frames}
-Close the container ignoring errors; open it with the options and set the codec flags; decode one packet (a method
-so a test can override it).
+\func{stop}{(wait=2.0) -> None}
+Raises \code{stopped} and joins the thread (the socket has a 0.5~s timeout, so the thread notices).
 
-\func{\_run}{() -> None}
-The thread. In a loop until stopped: open; for each demuxed packet, record $(t_0, w)$ where $w$ is the time spent
-waiting for that packet since the previous one was processed, over a sliding window of 1 s. The reader is declared
-\textbf{behind} when the window holds more than 10 packets, spans more than 0.8 s, and
-$$
-\sum w < 0.03 \times 1\text{ s},
-$$
-i.e.\ it practically never had to wait for data: packets are queued and the images are late. It then
-\textbf{skips} packets (counted in \code{skipped}) until the next key frame, or for at most 2 s (after which decoding
-restarts with artefacts until the next key frame), and clears the window. A key frame is needed because H.264
-P-frames only encode differences to the previous images. Decoded frames replace \code{\_av\_frame} under the lock.
-Any exception (timeout, corrupt stream) is logged, the container closed, and the stream reopened after 0.3 s.
+\func{\_receive}{(s) -> (data, t)},\quad \func{\_read}{(s) -> None},\quad \func{\_image}{(packet, t, t\_read) -> None}
+\code{\_receive}: one datagram and its arrival time on the steady clock. \code{\_read}: the loop that feeds the
+parser (empty datagrams are skipped: for the parser they mean ``end of stream''). \code{\_image}: the rule
+above for one parsed image; \code{t} is the arrival of its first packet (its age), \code{t\_read} the arrival of the
+packet just read (how late the PC is).
+
+\func{ground\_check}{(seconds) -> None}
+Run as \code{python3 src/tello\_driver/tello\_driver/core/video\_reader.py 90} with ROS stopped, drone on the floor,
+motors off: it sends only \code{command}, \code{temp?}, \code{streamon}, \code{streamoff} and prints every 5~s the
+images/s, the oldest image shown, the key-frame interval and the counters.
 
 \section{ros\_env.py: local-only ROS}
 \label{sec:rosenv}

@@ -558,8 +558,11 @@ $\sqrt{\max(P_{xx},P_{yy})}$, the horizontal standard deviation (worst axis), us
 \section[ekf\_node.py: the ROS wrapper]{\file{core/ekf\_node.py}: the ROS wrapper}
 
 The node owns one \code{DroneEKF} and calls it from its callbacks. All callbacks run in one single-threaded executor
-(\code{rclpy.spin}), so there are no races on the filter. The filter time is the wall clock \code{time.time()}, not the
-message stamps.
+(\code{rclpy.spin}), so there are no races on the filter. The filter time is the steady clock
+\code{time.monotonic()}, not the message stamps, and the two timers are steady-clock timers
+(\code{steady\_timer}, \file{core/steady.py}). Until December 3 it was the date clock \code{time.time()}: in WSL
+that clock steps back 1--2~s about every 30~s (time synchronisation), and each step froze the predictions and the
+pose updates for as long (measured: 1.73~s without an EKF output).
 
 \func{quat\_yaw}{(yaw) -> (qx, qy, qz, qw)}
 The quaternion of a pure rotation about $z$: $(0, 0, \sin\frac\psi2, \cos\frac\psi2)$.
@@ -586,7 +589,7 @@ the TF broadcaster, the three subscriptions (queue depths: pose 20, telemetry 10
 \code{publish} and a $10$~s timer on \code{report}.
 
 \func{now}{() -> float}
-\code{time.time()}: the single time base of all filter calls.
+\code{time.monotonic()}: the single time base of all filter calls (it never jumps).
 
 \func{on\_cmd}{(m: Twist) -> None}
 On each \topic{/tello/rc\_sent} ($20$~Hz): \code{predict(now)} first, so that the old command is applied up to now, then
