@@ -4,14 +4,14 @@ from pathlib import Path
 
 import numpy as np
 import matplotlib.pyplot as plt
-from matplotlib.animation import FuncAnimation, PillowWriter
+from matplotlib.animation import FFMpegWriter, FuncAnimation, PillowWriter
 
 """READ THIS FIRST: This script simulates a tethered balloon as a nonlinear spherical pendulum with aerodynamic drag. It can run in two modes:
-1. Offline simulation with a synthetic drone impact example, producing plots and optionally an animated GIF.
+1. Offline simulation with a synthetic drone impact example, producing plots and optionally a GIF or MP4 animation.
 2. Live ROS simulation that subscribes to /ekf/pose and /ekf/velocity topics to detect real-time drone-balloon collisions.
 
 terminal command for running version 1: 
-src/balloon_model/balloon_model.py --multi-hit 3 --equilibrium --randomize --video --no-plots
+src/balloon_model/balloon_model.py --multi-hit 3 --equilibrium --seed 42 --video src/balloon_model/balloon_simulation.mp4 --no-plots
 
 terminal command for running version 2:
 first, launch the ekf node: ros2 launch tello_driver real.launch.py mock:=true (turn mock off if you have a real drone)
@@ -19,7 +19,7 @@ python3 src/balloon_model/balloon_model.py --ros --ros-args -p equilibrium_start
 
 multi-hit: number of impacts to simulate, with tangential drone repositioning between hits
 equilibrium: start with the balloon hanging straight down at rest. turn off to start with the balloon tilted and swinging.
-video: save an animated GIF of the simulation (default filename: balloon_simulation.gif)
+video: save a GIF or MP4 based on the filename extension (default: balloon_simulation.gif)
 no-plots: skip interactive diagnostic plots. plots show the balloon's position, velocity, and string tension over time, as well as a 3D trajectory plot.
 randomize: randomize the offline drone's approach direction and velocity on each run
 """
@@ -357,8 +357,8 @@ def plot_results(times, states, impact_times=None):
 
 
 def save_animation(times, states, drone_positions, impact_times, output_path, fps=15):
-    """Save an animated GIF of the balloon swing and synthetic drone approach."""
-    # Animate a reduced set of samples so the exported GIF is compact while retaining smooth motion.
+    """Save a GIF or MP4 animation of the balloon swing and synthetic drone approach."""
+    # Keep the frame count bounded while retaining smooth motion.
     frame_count = min(len(times), int((times[-1] - times[0]) * fps) + 1)
     frame_indices = np.linspace(0, len(times) - 1, frame_count, dtype=int)
     impact_times = np.atleast_1d(impact_times)
@@ -404,9 +404,15 @@ def save_animation(times, states, drone_positions, impact_times, output_path, fp
         status.set_text(f"t = {times[index]:.2f} s  |  impacts: {impacts_so_far}/{len(impact_times)}{impact_status}")
         return balloon_line, tether_line, balloon_dot, drone_dot, status
 
-    # PillowWriter outputs a portable animated GIF without requiring ROS or an external ffmpeg install.
     animation = FuncAnimation(figure, update, frames=len(frame_indices), interval=1000 / fps, blit=False)
-    animation.save(output_path, writer=PillowWriter(fps=fps))
+    suffix = Path(output_path).suffix.lower()
+    if suffix == ".gif":
+        writer = PillowWriter(fps=fps)
+    elif suffix == ".mp4":
+        writer = FFMpegWriter(fps=fps, codec="libx264", extra_args=["-pix_fmt", "yuv420p"])
+    else:
+        raise ValueError("animation output must have a .gif or .mp4 extension")
+    animation.save(output_path, writer=writer)
     plt.close(figure)
 
 
@@ -709,21 +715,21 @@ def run_ros_simulation():
 
 
 if __name__ == "__main__":
-    # Accept an optional GIF path for offline playback while keeping ROS arguments out of the offline parser.
+    # Accept an optional animation path for offline playback while keeping ROS arguments out of this parser.
     if "--ros" in sys.argv[1:]:
         run_ros_simulation()
     else:
         import argparse
 
         parser = argparse.ArgumentParser(
-            description="Simulate a tethered balloon, optionally exporting an animated GIF."
+            description="Simulate a tethered balloon, optionally exporting a GIF or MP4 animation."
         )
         default_video_path = Path(__file__).resolve().parent / "balloon_simulation.gif"
         parser.add_argument(
             "--video",
             nargs="?",
             const=str(default_video_path),
-            help=f"save an animated GIF (default: {default_video_path})",
+            help=f"save an animation as GIF or MP4 based on the extension (default: {default_video_path})",
         )
         parser.add_argument("--no-plots", action="store_true", help="skip interactive diagnostic plots")
         parser.add_argument(
