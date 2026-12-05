@@ -33,6 +33,8 @@ from std_msgs.msg import String
 from tf2_ros import StaticTransformBroadcaster, TransformBroadcaster
 from visualization_msgs.msg import Marker, MarkerArray
 
+from tello_driver.core.steady import steady_timer
+
 RGB = {"red": (1.0, 0.1, 0.1), "blue": (0.1, 0.3, 1.0)}
 
 
@@ -73,9 +75,9 @@ class Balloons(Node):
         self.n_rx, self.t_rx = 0, 0.0
         self.pub = self.create_publisher(String, "/balloons", 10)
         self.pub_m = self.create_publisher(MarkerArray, "/balloons/markers", 10)
-        self.create_timer(0.02, self.poll)
-        self.create_timer(0.1, self.publish)
-        self.create_timer(5.0, self.report)
+        steady_timer(self, 0.02, self.poll)
+        steady_timer(self, 0.1, self.publish)
+        steady_timer(self, 5.0, self.report)
         self.get_logger().info(f"listening for tools/ext_camera.py detect on UDP {self.port}")
 
     def poll_image(self):
@@ -152,7 +154,7 @@ class Balloons(Node):
                 msg = json.loads(data)
             except ValueError:
                 continue
-            now = time.time()
+            now = time.monotonic()
             self.n_rx, self.t_rx = self.n_rx + 1, now
             if msg.get("diameter"):
                 self.diameter = float(msg["diameter"])
@@ -178,7 +180,7 @@ class Balloons(Node):
     def estimate(self):
         """Median of the last `window` s per colour. A balloon does not move: once seen it STAYS at its last
         position (hidden by the drone, out of view...), with "stale": true after `max_age` s without detection."""
-        now = time.time()
+        now = time.monotonic()
         for c, h in self.hist.items():
             h[:] = [e for e in h if now - e[0] < self.window]
             if h:
@@ -254,7 +256,7 @@ class Balloons(Node):
         return m
 
     def report(self):
-        if time.time() - self.t_rx > 5.0:
+        if time.monotonic() - self.t_rx > 5.0:
             self.get_logger().warn("nothing from tools/ext_camera.py for 5 s (is 'detect' running on Windows?)",
                                    throttle_duration_sec=30.0)
             return

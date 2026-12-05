@@ -59,7 +59,7 @@ class Strike(Mission):
         self.box = 99.0  # no box around the start point: the free space of the room scan is the limit
         self.log_f = open(self.out / "tracking.csv", "w", newline="")
         self.log = csv.writer(self.log_f)
-        self.log.writerow(["t", "phase", "xd", "yd", "zd", "x", "y", "z", "vxd", "vyd"])
+        self.log.writerow(["t", "phase", "xd", "yd", "zd", "x", "y", "z", "vxd", "vyd", "t_steady"])
         self.results = []
 
     # ---------------------------------------------------------------- tracking
@@ -70,7 +70,7 @@ class Strike(Mission):
         if problem:
             self.say(f"  {phase}: trajectory refused ({problem}), skipped")
             return None
-        t0 = time.time()
+        t0 = time.monotonic()
         frozen = 0.0
         errs = []
         state = {"done": False}
@@ -78,7 +78,7 @@ class Strike(Mission):
 
         def step():
             nonlocal frozen
-            now = time.time()
+            now = time.monotonic()
             if stop is not None and stop():
                 return False
             if self.pose_age() > 0.6:
@@ -111,8 +111,8 @@ class Strike(Mission):
             self.send(c * ux + s * uy, -s * ux + c * uy, uz, wz)
             e = math.hypot(ex, ey)
             errs.append(e)
-            self.log.writerow([f"{now:.3f}", phase, *(f"{v:.3f}" for v in pd), f"{x:.3f}", f"{y:.3f}", f"{z:.3f}",
-                               f"{vd[0]:.3f}", f"{vd[1]:.3f}"])
+            self.log.writerow([f"{time.time():.3f}", phase, *(f"{v:.3f}" for v in pd), f"{x:.3f}", f"{y:.3f}", f"{z:.3f}",
+                               f"{vd[0]:.3f}", f"{vd[1]:.3f}", f"{now:.3f}"])
             if t > traj.T and (e < tol or t > traj.T + settle):
                 state["done"] = True
                 return False
@@ -121,7 +121,7 @@ class Strike(Mission):
         if not errs:
             return None
         return {"T": traj.T, "rms": float(np.sqrt(np.mean(np.square(errs)))), "max": float(np.max(errs)),
-                "dist": traj.d, "elapsed": time.time() - t0, "frozen": frozen}
+                "dist": traj.d, "elapsed": time.monotonic() - t0, "frozen": frozen}
 
     def lost_step(self):
         """One command while the markers are lost inside track(): hover. The hunt overrides it (search, then fly
@@ -209,7 +209,7 @@ class Strike(Mission):
                      f"{np.linalg.norm(hit[:2] - m.t[:2]):.2f} m, retreat")
             self.track(Quintic(self.here(), back, 0.5, 0.6, **self.qkw()), yaw, f"ready-{mid}")
             self.turn_to(yaw)
-            t_dash = time.time()
+            t_dash = time.monotonic()
             r = self.track(Quintic(self.here(), hit, self.v_max, self.a_max, **self.qkw()), yaw, f"dash-{mid}", settle=1.0, tol=0.10)
             closest = self.closest_since(t_dash, m, n)
             self.run(0.3, lambda: self.send())
@@ -231,7 +231,7 @@ class Strike(Mission):
         best = 9.0
         with open(self.out / "tracking.csv") as f:
             for r in csv.DictReader(f):
-                if float(r["t"]) >= t0:
+                if float(r["t_steady"]) >= t0:
                     d = (float(r["x"]) - m.t[0]) * n[0] + (float(r["y"]) - m.t[1]) * n[1]
                     best = min(best, d)
         return best

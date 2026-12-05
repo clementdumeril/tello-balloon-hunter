@@ -30,6 +30,7 @@ from std_srvs.srv import Trigger
 
 from tello_driver.core import model as M
 from tello_driver.core.safety import CommandFilter
+from tello_driver.core.steady import SteadyTime, steady_timer
 from tello_driver.core.zone import load_zone
 from tello_driver.sim.fake_tello import FakeTello
 
@@ -115,8 +116,8 @@ class TelloDriver(Node):
 
         # Refuse to run next to another driver (e.g. a forgotten fake drone): two sources of /tello/image_raw
         # make the camera view flicker and the pose jump between them.
-        t0 = time.time()
-        while time.time() - t0 < 2.0:
+        t0 = time.monotonic()
+        while time.monotonic() - t0 < 2.0:
             rclpy.spin_once(self, timeout_sec=0.1)
         others = [i.node_name for i in self.get_publishers_info_by_topic("/tello/image_raw")]
         if others:
@@ -156,7 +157,9 @@ class TelloDriver(Node):
             self.wait_for_tello_network(p("network_timeout", 30.0).value)
             import logging
 
+            import djitellopy.tello
             from djitellopy import Tello
+            djitellopy.tello.time = SteadyTime
             Tello.LOGGER.setLevel(logging.WARNING)  # no 'rc 0 0 0 0' line 20 times per second
             self.tello = Tello()
         self.get_logger().info("Connecting to the Tello" + (" (FAKE)" if self.mock else "") + "...")
@@ -169,11 +172,10 @@ class TelloDriver(Node):
         self.get_logger().info(f"Connected, battery {self.tello.get_battery()} %")
         self.tello.streamon()
         self.get_logger().info("Video stream on, waiting for the first frames...")
-        # Video reader: djitellopy by default again (Nov 13: video_reader.py failed to open the real stream, InvalidDataError
-        # in a loop; low_latency_video:=true to use it once fixed). Why it was tried (Nov 12): djitellopy decodes AND converts
-        # every image with FFmpeg's large UDP buffer, so with a busy CPU the images pile up and the delay keeps
-        # growing (a minute seen in RViz). Ours drops late images to catch up (synthetic stream, decoder at ~16 fps:
-        # 0.2-0.6 s instead of 15 s and growing), but only tested on a synthetic stream.
+        # Video reader: djitellopy by default. It decodes every image in order: with a busy CPU they pile up and the
+        # delay keeps growing (Dec 3: 5 to 10 s). low_latency_video:=true = core/video_reader.py, which drops late images.
+        # Rewritten on Dec 3 (the first one could not start in the middle of the stream, InvalidDataError in a loop, Nov
+        # 13). Its late-image rule changed after the last test on the real drone: run the ground check before flying.
         self.low_latency_video = p("low_latency_video", False).value and not self.mock
         if self.low_latency_video:
             from tello_driver.core.video_reader import LowLatencyReader
@@ -182,7 +184,7 @@ class TelloDriver(Node):
             self.reader = self.tello.get_frame_read()
         self.get_logger().info("video reader: " + ("low latency (video_reader.py)" if self.low_latency_video
                                                    else "fake" if self.mock else "djitellopy"))
-        self.video_count, self.video_fps, self.video_t0 = 0, 0.0, time.time()
+        self.video_count, self.video_fps, self.video_t0 = 0, 0.0, time.monotonic()
 
         self.info = None
         self.last_frame = None
@@ -190,7 +192,7 @@ class TelloDriver(Node):
         self.last_cmd = 0.0
         self.busy = threading.Lock()
         self.state = {}
-        self.last_frame_t = time.time()
+        self.last_frame_t = time.monotonic()
         self.video_timeout = p("video_timeout", 3.0).value
         # NO CAMERA = NO FLIGHT (Nov 18: a hot Tello lost its video stream in flight, restarts failed, and the drone
         # went on flying with the EKF predicting blind). last_frame_t is pushed forward by the watchdog to give a
@@ -208,19 +210,19 @@ class TelloDriver(Node):
         self.video_frozen = False
         self.state_freeze_land = p("state_freeze_land", 3.0).value  # s of identical telemetry in flight: land
         self.real_frame_t = 0.0
-        self.state_change_t, self.prev_state = time.time(), None
+        self.state_change_t, self.prev_state = time.monotonic(), None
         self.failsafe_landing = False
         self.restarting = False
-        self.create_timer(1 / 100, self.poll_video)
-        self.create_timer(0.1, self.poll_state)
-        self.create_timer(0.05, self.send_rc)
-        self.create_timer(1.0, self.video_watchdog)
+        steady_timer(self, 1 / 100, self.poll_video)
+        steady_timer(self, 0.1, self.poll_state)
+        steady_timer(self, 0.05, self.send_rc)
+        steady_timer(self, 1.0, self.video_watchdog)
 
     # ---------------------------------------------------------------- link
     def wait_for_tello_network(self, timeout):
         """WSL mirrored networking takes a few seconds to follow a Wi-Fi change: wait for a route to the drone."""
         import socket
-        t0, warned = time.time(), False
+        t0, warned = time.monotonic(), False
         while True:
             try:
                 s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
@@ -232,7 +234,7 @@ class TelloDriver(Node):
                     return
             except OSError:
                 ip = "no route"
-            if time.time() - t0 > timeout:
+            if time.monotonic() - t0 > timeout:
                 self.get_logger().fatal(f"Not on the Tello Wi-Fi after {timeout:.0f} s ({ip}). Connect Windows to "
                                         "TELLO-xxxxxx, wait ~10 s, then relaunch.")
                 raise SystemExit(1)
@@ -247,22 +249,22 @@ class TelloDriver(Node):
         its thread is still alive it resumes by itself once packets come back, so only 'streamon' is re-sent.
         A NEW reader while the old one holds the port fails with 'Address already in use' (Nov 9): a new one is
         made only if the old thread is dead, after closing its container."""
-        if self.mock or self.restarting or time.time() - self.last_frame_t < self.video_timeout:
+        if self.mock or self.restarting or time.monotonic() - self.last_frame_t < self.video_timeout:
             return
         if self.low_latency_video:
             # the reader reopens the stream by itself; the drone may only need to be told to stream again
-            self.get_logger().warn(f"No video for {time.time() - self.last_frame_t:.0f} s: re-sending streamon",
+            self.get_logger().warn(f"No video for {time.monotonic() - self.last_frame_t:.0f} s: re-sending streamon",
                                    throttle_duration_sec=2.0)
             try:
                 self.tello.send_command_without_return("streamon")
             except Exception:  # noqa: BLE001
                 pass
-            self.last_frame_t = time.time()
+            self.last_frame_t = time.monotonic()
             return
         self.restarting = True
         r = self.tello.background_frame_read
         alive = r is not None and r.worker.is_alive()
-        self.get_logger().warn(f"No video for {time.time() - self.last_frame_t:.0f} s: "
+        self.get_logger().warn(f"No video for {time.monotonic() - self.last_frame_t:.0f} s: "
                                + ("re-sending streamon (reader still waiting)" if alive else "restarting the reader"))
 
         def restart():
@@ -282,7 +284,7 @@ class TelloDriver(Node):
             except Exception as e:  # noqa: BLE001
                 self.get_logger().warn(f"Video restart failed ({e}): retrying", throttle_duration_sec=5.0)
             finally:
-                self.last_frame_t = time.time()  # give the stream time to come back
+                self.last_frame_t = time.monotonic()  # give the stream time to come back
                 self.restarting = False
         threading.Thread(target=restart, daemon=True).start()
 
@@ -298,7 +300,7 @@ class TelloDriver(Node):
             self.last_frame = frame
             return
         self.last_frame = frame
-        self.last_frame_t = self.real_frame_t = time.time()
+        self.last_frame_t = self.real_frame_t = time.monotonic()
         self.video_count += 1
         if self.last_frame_t - self.video_t0 >= 2.0:
             self.video_fps = self.video_count / (self.last_frame_t - self.video_t0)
@@ -367,7 +369,7 @@ class TelloDriver(Node):
         # frozen telemetry in flight = the link to the drone is gone (Nov 18, 19:00: state identical for 30 s while
         # a 0.5 rad/s turn was commanded and the camera showed no rotation). The Tello's own flight clock 'time'
         # and its noisy barometer change every second in flight, so 3 s of identical state is not a hover.
-        now = time.time()
+        now = time.monotonic()
         if self.state != self.prev_state:
             self.prev_state, self.state_change_t = dict(self.state), now
         elif (not self.mock and self.tello.is_flying and self.state_freeze_land > 0
@@ -407,14 +409,14 @@ class TelloDriver(Node):
         # ROS body frame: x forward, y LEFT, z up, yaw counter-clockwise positive.
         self.rc_target = (clip(-m.linear.y / self.lin_gain), clip(m.linear.x / self.lin_gain),
                           clip(m.linear.z / self.lin_gain), clip(-m.angular.z / self.yaw_gain))
-        self.last_cmd = time.time()
+        self.last_cmd = time.monotonic()
 
     def send_rc(self):
         """20 Hz: the requested command (zero after cmd_timeout), the climb after takeoff, then the safety chain
         (safety.py), then the Tello. The command really sent is published on /tello/rc_sent for the EKF."""
         if self.busy.locked():
             return  # a takeoff / climb / land command is running: rc would interfere with it
-        rc = self.rc_target if time.time() - self.last_cmd < self.cmd_timeout else (0, 0, 0, 0)
+        rc = self.rc_target if time.monotonic() - self.last_cmd < self.cmd_timeout else (0, 0, 0, 0)
         flying = self.tello.is_flying
         if self.require_video and flying:
             age = self.video_age()
@@ -471,7 +473,7 @@ class TelloDriver(Node):
     # ---------------------------------------------------------------- camera / link failsafe
     def video_age(self):
         """Seconds since the last real camera image (inf before the first one)."""
-        return time.time() - self.real_frame_t if self.real_frame_t else float("inf")
+        return time.monotonic() - self.real_frame_t if self.real_frame_t else float("inf")
 
     def failsafe_land(self, reason):
         """Land once, whatever is running (a stuck takeoff holds the lock: send 'land' without waiting)."""
@@ -503,8 +505,8 @@ class TelloDriver(Node):
         # video too slow or telemetry stuck: refuse to take off. Good flights had 25-30 images/s, the failed ones
         # 4-9 (Dec 3: 24 with ROS alone, 9 with RViz + the Logitech; RViz used 3 to 4 of the 8 cores).
         link = None
-        if not self.mock and time.time() - self.state_change_t > 3.0:
-            link = f"the drone's telemetry has not changed for {time.time() - self.state_change_t:.0f} s"
+        if not self.mock and time.monotonic() - self.state_change_t > 3.0:
+            link = f"the drone's telemetry has not changed for {time.monotonic() - self.state_change_t:.0f} s"
         elif not self.mock and self.require_video and 0 < self.video_fps < self.min_video_fps:
             link = f"the drone's video comes at {self.video_fps:.0f} images/s (normal 25-30)"
         if link:
@@ -529,13 +531,13 @@ class TelloDriver(Node):
         self.tello.takeoff()
         if self.takeoff_height > 0:
             self.climb_target = min(self.takeoff_height, self.max_height - 0.6)
-            self.climb_t0 = time.time()
+            self.climb_t0 = time.monotonic()
             self.climb_stable = None
             self.get_logger().info(f"climbing to {self.climb_target:.2f} m (markers in view)")
 
     def climb_rc(self, hgt, vz):
         """Vertical rc during the climb phase (None when done)."""
-        now = time.time()
+        now = time.monotonic()
         if hgt is None:
             return 0 if now - self.climb_t0 < 10.0 else self.end_climb("no height measurement")
         err = self.climb_target - (hgt + 0.8 * vz)  # predicted ahead: the drone keeps moving ~1 s

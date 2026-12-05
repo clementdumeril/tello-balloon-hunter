@@ -26,6 +26,7 @@ from std_msgs.msg import String
 from tf2_ros import TransformBroadcaster
 
 from tello_driver.core.ekf_core import IB, IDX, IDY, IVX, IVY, IVZ, IX, IY, IYAW, IZ, DroneEKF
+from tello_driver.core.steady import steady_timer
 
 
 def quat_yaw(yaw):
@@ -59,12 +60,12 @@ class EkfNode(Node):
         self.create_subscription(PoseWithCovarianceStamped, "/aruco/pose", self.on_pose, 20)
         self.create_subscription(String, "/tello/telemetry", self.on_tel, 10)
         self.create_subscription(Twist, "/tello/rc_sent", self.on_cmd, 20)
-        self.create_timer(1 / 30, self.publish)
+        steady_timer(self, 1 / 30, self.publish)
         self.n_pose = self.n_rej = 0
-        self.create_timer(10.0, self.report)
+        steady_timer(self, 10.0, self.report)
 
     def now(self):
-        return time.time()
+        return time.monotonic()
 
     def on_cmd(self, m):
         t = self.now()

@@ -66,7 +66,7 @@ class Patrol(MarkerTour):
 
     # ---------------------------------------------------------------- inputs
     def on_ids(self, m):
-        now = time.time()
+        now = time.monotonic()
         for item in filter(None, m.data.split(",")):
             i, u, s = item.split(":")
             self.seen.setdefault(int(i), []).append((now, float(u), float(s)))
@@ -76,7 +76,7 @@ class Patrol(MarkerTour):
 
     def sees(self, mid, window=0.5):
         """(frames, mean horizontal image position) of marker mid in the last `window` s."""
-        e = [x for x in self.seen.get(mid, []) if time.time() - x[0] < window]
+        e = [x for x in self.seen.get(mid, []) if time.monotonic() - x[0] < window]
         return len(e), (float(np.mean([x[1] for x in e])) if e else 0.0)
 
     def check_keys(self):
@@ -116,14 +116,14 @@ class Patrol(MarkerTour):
         return [(x0, y0), (x1, y0), (x1, y1), (x0, y1)]
 
     def new_lap(self):
-        self.lap = {"t0": time.time(), "steps": 0, "view": 0, "poses0": self.pose_count, "err": [], "sig": 0.0,
+        self.lap = {"t0": time.monotonic(), "steps": 0, "view": 0, "poses0": self.pose_count, "err": [], "sig": 0.0,
                     "blind": 0.0, "blind_t": None, "v": self.v_patrol, "w": math.degrees(self.w_patrol)}
 
     def print_lap(self, partial=False):
         L = getattr(self, "lap", None)
         if not L or L["steps"] < 20:
             return
-        dur = time.time() - L["t0"]
+        dur = time.monotonic() - L["t0"]
         err = np.array(L["err"]) if L["err"] else np.zeros(1)
         row = [self.lap_n, f"{dur:.1f}", f"{L['v']:.2f}", f"{L['w']:.0f}", f"{100 * L['view'] / L['steps']:.0f}",
                f"{(self.pose_count - L['poses0']) / dur:.1f}", f"{np.sqrt(np.mean(err ** 2)):.3f}",
@@ -168,8 +168,8 @@ class Patrol(MarkerTour):
             if in_view:
                 L["blind_t"] = None
             else:
-                L["blind_t"] = L["blind_t"] or time.time()
-                L["blind"] = max(L["blind"], time.time() - L["blind_t"])
+                L["blind_t"] = L["blind_t"] or time.monotonic()
+                L["blind"] = max(L["blind"], time.monotonic() - L["blind_t"])
             L["sig"] = max(L["sig"], getattr(self, "sigma_xy", 0.0))
             w = self.w_patrol
             if self.pose_age() > 0.5 or self.marker_age() > 0.7:
@@ -193,7 +193,7 @@ class Patrol(MarkerTour):
                 return None
             v = min(self.v_patrol, math.sqrt(2 * self.a_max * d))  # slows down before the corner
             vx, vy = ex / d * v, ey / d * v
-            if time.time() - self.drift_t < 0.5:
+            if time.monotonic() - self.drift_t < 0.5:
                 vx, vy = vx - self.drift[0], vy - self.drift[1]
             # the drone turns while it moves: the command acts L_U later, when the nose has turned by w * L_U
             yp = yaw + w * M.L_U
@@ -206,7 +206,7 @@ class Patrol(MarkerTour):
     def find(self, mid):
         """Turn on the spot until the camera sees marker mid (no map), centre it, then fly in front of it."""
         self.say(f"[{mid}] looking for it with the camera (turning on the spot)")
-        t0, turned, last = time.time(), 0.0, self.yaw_estimate()
+        t0, turned, last = time.monotonic(), 0.0, self.yaw_estimate()
         direction = 1.0 if self.w_patrol >= 0 else -1.0
 
         def search():
@@ -224,7 +224,7 @@ class Patrol(MarkerTour):
             return None
         self.run(60.0, search, search_on_loss=False)
         n, u = self.sees(mid)
-        self.say(f"[{mid}] seen after {time.time() - t0:.1f} s ({math.degrees(turned):.0f} deg of turn), "
+        self.say(f"[{mid}] seen after {time.monotonic() - t0:.1f} s ({math.degrees(turned):.0f} deg of turn), "
                  f"{'left' if u < 0 else 'right'} of the image centre: facing it")
 
         def centre():
@@ -241,7 +241,7 @@ class Patrol(MarkerTour):
         self.goto(w["near"], w["yaw"], look_at=(m.t[0], m.t[1]), tol=0.10, face=(m.t[0], m.t[1]))
         self.run(self.hold, lambda: self.send())
         _, x, y, _, _ = self.pose
-        self.say(f"[{mid}] reached in {time.time() - t0:.1f} s, {math.hypot(x - w['near'][0], y - w['near'][1]) * 100:.0f} cm "
+        self.say(f"[{mid}] reached in {time.monotonic() - t0:.1f} s, {math.hypot(x - w['near'][0], y - w['near'][1]) * 100:.0f} cm "
                  "from the point in front of it. Back to patrolling.")
 
     def main(self):
@@ -267,7 +267,7 @@ def _count_marker_poses(node):
 
     def cb(m):
         node.pose_count += 1
-        node.marker_t = time.time()
+        node.marker_t = time.monotonic()
     node.create_subscription(PoseWithCovarianceStamped, "/aruco/pose", cb, 20)
 
 

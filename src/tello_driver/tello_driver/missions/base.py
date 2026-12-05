@@ -119,7 +119,7 @@ class Mission(Node):
         self.pose = None          # (t_received, x, y, z, yaw)
         self.tel, self.tel_t = {}, 0.0
         self.p0 = None
-        self.t_start = time.time()
+        self.t_start = time.monotonic()
         self.f_log = open(out / "mission.csv", "w", newline="")
         self.w_log = csv.writer(self.f_log)
         self.w_log.writerow(["t", "text"])
@@ -147,34 +147,34 @@ class Mission(Node):
         if math.sqrt(max(m.pose.covariance[0], m.pose.covariance[7], 0.0)) > self.max_sigma:
             return  # too uncertain (EKF without markers for a while): treated like no pose
         yaw = math.atan2(2 * (q.w * q.z + q.x * q.y), 1 - 2 * (q.y * q.y + q.z * q.z))
-        now = time.time()
+        now = time.monotonic()
         self.pose = (now, p.x, p.y, p.z, yaw)
         imu = self.imu_yaw()
         if imu is not None:
             self.yaw_offset = wrap(yaw - imu)
         t_img = m.header.stamp.sec + m.header.stamp.nanosec * 1e-9
-        self.w_pose.writerow([f"{now:.4f}", f"{p.x:.4f}", f"{p.y:.4f}", f"{p.z:.4f}", f"{yaw:.5f}", f"{t_img:.4f}"])
+        self.w_pose.writerow([f"{time.time():.4f}", f"{p.x:.4f}", f"{p.y:.4f}", f"{p.z:.4f}", f"{yaw:.5f}", f"{t_img:.4f}"])
 
     def on_tel(self, m):
         try:
             st = json.loads(m.data)
         except ValueError:
             return
-        self.tel, self.tel_t = st, time.time()
-        st = dict(st, t=round(self.tel_t, 4))
+        self.tel, self.tel_t = st, time.monotonic()
+        st = dict(st, t=round(time.time(), 4))
         if self.w_tel is None:
             self.w_tel = csv.DictWriter(self.f_tel, fieldnames=list(st.keys()), extrasaction="ignore")
             self.w_tel.writeheader()
         self.w_tel.writerow(st)
 
     def on_video(self, m):
-        self.video_t = time.time()  # one camera_info per video frame
+        self.video_t = time.monotonic()  # one camera_info per video frame
 
     def imu_yaw(self):
         """Tello IMU heading in the map convention (rad): its 'yaw' is clockwise-positive degrees
         (checked on 4 real sessions: ArUco yaw = -IMU yaw + offset, slope -0.93 to -1.08)."""
         y = self.tel.get("yaw")
-        if not isinstance(y, (int, float)) or time.time() - self.tel_t > 0.5:
+        if not isinstance(y, (int, float)) or time.monotonic() - self.tel_t > 0.5:
             return None
         return -math.radians(y)
 
@@ -191,7 +191,7 @@ class Mission(Node):
         return bool(self.tel.get("flying")) or (isinstance(h, (int, float)) and h >= 20)
 
     def pose_age(self):
-        return time.time() - self.pose[0] if self.pose else float("inf")
+        return time.monotonic() - self.pose[0] if self.pose else float("inf")
 
     # ---------------------------------------------------------------- helpers
     def say(self, text):
@@ -201,8 +201,8 @@ class Mission(Node):
             self.f_log.flush()
 
     def spin(self, seconds):
-        end = time.time() + seconds
-        while time.time() < end:
+        end = time.monotonic() + seconds
+        while time.monotonic() < end:
             rclpy.spin_once(self, timeout_sec=0.02)
 
     def call(self, name, timeout=5.0):
@@ -279,33 +279,33 @@ class Mission(Node):
         return self.p0[3]
 
     def search_until_found(self, base_yaw, timeout=None):
-        t0 = time.time()
+        t0 = time.monotonic()
         while self.pose_age() > 0.3:
             self.safety()
             self.search_heading(base_yaw)
             self.spin(1.0 / RATE)
-            if timeout and time.time() - t0 > timeout:
+            if timeout and time.monotonic() - t0 > timeout:
                 return False
         return True
 
     def run(self, seconds, fn, restart_on_loss=False, search_on_loss=True):
         """Call fn() at RATE for `seconds` (fn sends the command), with the safety checks. Markers lost for more
         than 1 s: Lost (the segment will be repeated) or, outside the tests, a search on the spot."""
-        end = time.time() + seconds
-        nxt = time.time()
-        while time.time() < end:
+        end = time.monotonic() + seconds
+        nxt = time.monotonic()
+        while time.monotonic() < end:
             self.safety()
             if self.pose_age() > 1.0 and self.p0 is not None and (restart_on_loss or search_on_loss):
                 if restart_on_loss:
                     raise Lost()
                 self.search_until_found(self.search_yaw())
-                nxt = time.time()
+                nxt = time.monotonic()
                 continue
             if fn() is False:
                 return
             nxt += 1.0 / RATE
-            while time.time() < nxt:
-                rclpy.spin_once(self, timeout_sec=max(0.0, nxt - time.time()))
+            while time.monotonic() < nxt:
+                rclpy.spin_once(self, timeout_sec=max(0.0, nxt - time.monotonic()))
 
     # ---------------------------------------------------------------- phases
     def recentre(self, timeout=6.0, target=None):
@@ -365,18 +365,18 @@ class Mission(Node):
         """Wait for the driver: telemetry AND video (tello.bat starts the mission together with ROS, right after
         the drone is switched on, so that it does not heat up on the ground: Dec 1)."""
         self.say("Waiting for the driver, the telemetry and the video...")
-        t0 = time.time()
-        while time.time() - t0 < self.ready_timeout and (time.time() - self.tel_t > 1.0 or time.time() - self.video_t > 1.0):
+        t0 = time.monotonic()
+        while time.monotonic() - t0 < self.ready_timeout and (time.monotonic() - self.tel_t > 1.0 or time.monotonic() - self.video_t > 1.0):
             self.spin(0.2)
-        if time.time() - self.tel_t > 1.0:
+        if time.monotonic() - self.tel_t > 1.0:
             raise Abort("no telemetry: start  ros2 launch tello_driver real.launch.py  first")
-        self.say(f"Driver ready after {time.time() - t0:.0f} s.")
+        self.say(f"Driver ready after {time.monotonic() - t0:.0f} s.")
         self.spin(1.0)
         others = [i.node_name for i in self.get_publishers_info_by_topic("/tello/cmd_vel_safe")
                   if i.node_name != self.get_name()]
         if others:
             raise Abort(f"another node sends commands ({', '.join(others)}): close the teleop first")
-        if time.time() - self.video_t > 1.0:
+        if time.monotonic() - self.video_t > 1.0:
             raise Abort("no video from the drone: the PC lost the Tello Wi-Fi? Reconnect, wait 30 s, relaunch")
         bat = self.tel.get("bat", 0)
         if isinstance(bat, (int, float)) and bat < self.min_battery:
@@ -407,9 +407,9 @@ class Mission(Node):
             if r is not None and not r.success:  # battery low, zone file unreadable...: nothing will take off
                 raise Abort(f"takeoff refused by the driver ({r.message})")
             # the driver takes off then climbs to the height where the markers are visible: wait for both
-            t0 = time.time()
+            t0 = time.monotonic()
             self.spin(0.5)
-            while (not self.in_air() or self.tel.get("busy")) and time.time() - t0 < 25.0:
+            while (not self.in_air() or self.tel.get("busy")) and time.monotonic() - t0 < 25.0:
                 self.check_keys()
                 self.spin(0.1)
             self.say(f"In the air at {self.tel.get('tof', '?')} cm (distance sensor)")
@@ -417,21 +417,21 @@ class Mission(Node):
         # start point = median of the poses over 1.5 s of hover
         self.say("Hovering, measuring the start point...")
         samples = []
-        t0 = time.time()
+        t0 = time.monotonic()
         imu0 = self.imu_yaw()
-        while time.time() - t0 < 30.0 and len(samples) < 15:
+        while time.monotonic() - t0 < 30.0 and len(samples) < 15:
             self.check_keys()
-            if time.time() - self.video_t > 1.0 and time.time() - t0 > 3.0:
+            if time.monotonic() - self.video_t > 1.0 and time.monotonic() - t0 > 3.0:
                 raise Abort("no video from the drone (Wi-Fi drop?): reconnect, wait 30 s, relaunch")
             if self.pose_age() < 0.2:
                 samples.append(self.pose[1:])
                 self.send()
-            elif imu0 is not None and time.time() - t0 > 2.0:
+            elif imu0 is not None and time.monotonic() - t0 > 2.0:
                 # no marker yet: turn on the spot until some come into view (the drone may face a wall whose
                 # markers are above the camera view; a +-40 deg sweep first wasted 6 s while it drifted, sim)
                 self.send(cw=0.5, blind=True)
-                if int(time.time() - t0) % 4 == 0 and int(time.time() - t0) != getattr(self, "_said0", -1):
-                    self._said0 = int(time.time() - t0)
+                if int(time.monotonic() - t0) % 4 == 0 and int(time.monotonic() - t0) != getattr(self, "_said0", -1):
+                    self._said0 = int(time.monotonic() - t0)
                     self.say("  no marker yet: turning to find them")
             else:
                 self.send()

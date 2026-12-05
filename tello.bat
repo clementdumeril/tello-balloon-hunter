@@ -16,10 +16,10 @@ cd /d "%~dp0"
 rem ---------------------------------------------------------------- settings
 set "TELLO_SSID=TELLO-5F897A"
 set "TELLO_IF=Wi-Fi 2"
-rem the balloon: always the same size, the short side of a US Letter sheet (8.5 in = 21.6 cm)
-set "BALLOON_D=0.216"
+rem the balloon diameter in metres (the red and the blue balloon must have this size)
+set "BALLOON_D=0.3"
 rem the Logitech camera index (python tools\ext_camera.py list)
-set "CAM=1"
+set "CAM=0"
 rem room map: the frame is fixed by marker 49, its centre 1.95 m above the floor, printed side 0.1889 m
 set "MAP_ARGS=--origin 49 --origin-height 1.95 --size 0.1889"
 set "WS=~/tello_ws/src/tello-balloon-hunter"
@@ -39,7 +39,7 @@ if "%MODE%"=="" set "MODE=real"
 set "LAUNCH_ARGS="
 set "STEPS=5"
 if /i "%MODE%"=="hunt" set "STEPS=7"
-if /i "%MODE%"=="hunt" set "LAUNCH_ARGS=min_wall:=0.4 takeoff_height:=1.5"
+if /i "%MODE%"=="hunt" set "LAUNCH_ARGS=min_wall:=0.4 takeoff_height:=1.8 low_latency_video:=true"
 if /i "%MODE%"=="mock" set "LAUNCH_ARGS=mock:=true"
 if /i "%MODE%"=="mock" set "STEPS=1"
 set /a S=0
@@ -168,7 +168,7 @@ echo %GO% [%S%/%STEPS%] ROS: driver, localizer, EKF, balloons  %LAUNCH_ARGS%
 start "Tello ROS - Ctrl+C here lands and stops everything" wsl.exe bash -c "%ROS_ENV% && ros2 launch tello_driver real.launch.py %LAUNCH_ARGS%; echo; read -p 'ROS stopped. Press ENTER to close.'"
 echo %OK% ROS window opened  (Ctrl+C in it lands the drone and stops everything)
 if /i not "%MODE%"=="hunt" goto commands
-start "Tello hunt - ENTER takes off, any key lands" wsl.exe bash -c "%ROS_ENV% && cd %WS% && ros2 run tello_driver tello_hunt; echo; exec bash"
+start "Tello hunt - ENTER takes off, any key lands" wsl.exe bash -c "%ROS_ENV% && cd %WS% && ros2 run tello_driver tello_hunt --ros-args -p standby_z:=1.8 -p standby_x:=0.0 -p standby_y:=1.7 -p face_yaw_deg:=-120.0; echo; exec bash"
 echo.
 echo %B%  Ready.%N% The "Tello hunt" window waits for the drone (video + telemetry), then asks for ENTER:
 echo  press it %B%straight away%N% (the drone heats up on the ground). Any key in that window lands the drone.
@@ -216,6 +216,9 @@ set "WIFI_KO=1"
 exit /b 1
 :wifi_ok
 echo %OK% connected to %TELLO_SSID%
+if defined WIFI_KEEP exit /b 0
+set "WIFI_KEEP=1"
+start "Tello Wi-Fi - reconnects the drone" /min cmd /c tools\wifi_keep.bat "%TELLO_SSID%" "%TELLO_IF%"
 exit /b 0
 
 :end

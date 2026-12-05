@@ -35,7 +35,7 @@ class CommandFilter:
                  model_Kx=M.K_X, model_Ky=M.K_Y, model_tau=M.TAU_XY, model_Lu=M.L_U, model_Kz=M.K_Z,
                  min_wall=0.7, wall_band=0.15,
                  blind_speed=0.15, hold_enabled=True, hold_kp=0.8, hold_kv=0.4, hold_ki=0.15, hold_vmax=0.4,
-                 hold_z=True, hold_kpz=1.0, hold_drift_ff=True, warn=print, clock=time.time):
+                 hold_z=True, hold_kpz=1.0, hold_drift_ff=True, warn=print, clock=time.monotonic):
         self.zone = zone
         self.lin_gain, self.yaw_gain, self.max_rc, self.max_height = lin_gain, yaw_gain, int(max_rc), max_height
         self.model_Kx, self.model_Ky, self.model_tau, self.model_Lu, self.model_Kz = model_Kx, model_Ky, model_tau, model_Lu, model_Kz

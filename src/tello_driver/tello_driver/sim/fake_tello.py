@@ -25,12 +25,12 @@ class FakeFrameRead:
         off = os.environ.get("FAKE_VIDEO_OFF")
         if off and os.path.exists(off):
             return self._frame
-        k = int(time.time() * 30)
+        k = int(time.monotonic() * 30)
         if k != self._t:
             self._t = k
             if self.world is not None:
                 from tello_driver.sim.fake_world import VIDEO_DELAY
-                now = time.time()
+                now = time.monotonic()
                 self._queue.append((now, self.world.render()))
                 while len(self._queue) > 1 and self._queue[1][0] <= now - VIDEO_DELAY:
                     self._queue.pop(0)
@@ -73,8 +73,8 @@ class FakeTello:
             self.wait_z()
 
     def wait_z(self, timeout=8.0):
-        t0 = time.time()
-        while self.world.z_target is not None and time.time() - t0 < timeout:
+        t0 = time.monotonic()
+        while self.world.z_target is not None and time.monotonic() - t0 < timeout:
             time.sleep(0.05)
 
     def get_height(self):

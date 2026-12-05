@@ -8,6 +8,7 @@ Publishes:  /aruco/pose (PoseWithCovarianceStamped, frame map, pose of base_link
 Works with OpenCV 4.6 (Ubuntu 24.04 system package) and >= 4.7.
 """
 import math
+import time
 from pathlib import Path
 
 import cv2
@@ -169,7 +170,7 @@ class ArucoLocalizer(Node):
                 lim = self.max_reproj if len(used) == 1 else self.max_reproj_multi
                 ok = err <= lim and self.plausible(T_map_base[:3, 3], len(used))
         if ok:
-            self._last_cam = (self.get_clock().now().nanoseconds * 1e-9, T_map_cam[:3, 3].copy())
+            self._last_cam = (time.monotonic(), T_map_cam[:3, 3].copy())
             self.publish(msg.header.stamp, T_map_base, err, dist, len(used))
             self.publish_viz(msg.header.stamp, T_map_cam[:3, 3], used)
         if self.debug_every and self.n % self.debug_every == 0:
@@ -214,7 +215,7 @@ class ArucoLocalizer(Node):
             same = np.linalg.norm(cands[0][1] - cands[1][1]) < 0.15
             if ratio < min_ratio and not same:
                 last = getattr(self, "_last_cam", None)
-                now = self.get_clock().now().nanoseconds * 1e-9
+                now = time.monotonic()
                 if last is None or now - last[0] > 1.0:
                     return False, None, None
                 pick = min(cands[:2], key=lambda c: np.linalg.norm(c[1] - last[1]))
@@ -226,7 +227,7 @@ class ArucoLocalizer(Node):
     def plausible(self, pos, n_markers, max_jump=0.5, window=0.5):
         """Reject a single-marker pose that jumps far from the previous one (a flip the ratio test missed).
         Poses from 2+ markers are trusted and always accepted (they re-anchor the gate)."""
-        now = self.get_clock().now().nanoseconds * 1e-9
+        now = time.monotonic()
         last = getattr(self, "_last_ok", None)
         if n_markers == 1 and last is not None and now - last[0] < window and np.linalg.norm(pos - last[1]) > max_jump:
             self.ambiguous += 1
@@ -269,7 +270,7 @@ class ArucoLocalizer(Node):
         ps.pose = self.last_pose
         self.path.poses.append(ps)
         del self.path.poses[:-self.path_max]
-        now = self.get_clock().now().nanoseconds * 1e-9
+        now = time.monotonic()
         if now - self.last_path_pub > 0.2:  # 5 Hz is plenty for a trail
             self.path.header.stamp = stamp
             self.pub_path.publish(self.path)

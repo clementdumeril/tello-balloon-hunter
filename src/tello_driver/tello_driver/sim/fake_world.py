@@ -54,7 +54,7 @@ class FakeWorld:
         self.rc_queue = []  # (time, rc): applied DELAY s after it was sent
         self.flying = False
         self.z_target = None
-        self.t = time.time()
+        self.t = time.monotonic()
 
     def set_camera(self, K, D):
         self.K, self.D = np.asarray(K, float).reshape(3, 3), np.asarray(D, float).ravel()
@@ -80,7 +80,7 @@ class FakeWorld:
 
     # ---------------------------------------------------------------- dynamics
     def step(self):
-        now = time.time()
+        now = time.monotonic()
         dt = min(now - self.t, 0.1)
         self.t = now
         self.rc_queue.append((now, self.rc))
@@ -115,9 +115,9 @@ class FakeWorld:
         # tests: FAKE_BLACKOUT="a:b" -> no marker in the picture from a to b s after the takeoff (search behaviour)
         bo = os.environ.get("FAKE_BLACKOUT")
         if bo and self.flying:
-            self.t_fly = getattr(self, "t_fly", None) or time.time()
+            self.t_fly = getattr(self, "t_fly", None) or time.monotonic()
             a, b = (float(v) for v in bo.split(":"))
-            if a <= time.time() - self.t_fly <= b:
+            if a <= time.monotonic() - self.t_fly <= b:
                 return img
         c, s = math.cos(self.yaw), math.sin(self.yaw)
         R_map_base = np.array([[c, -s, 0], [s, c, 0], [0, 0, 1]])

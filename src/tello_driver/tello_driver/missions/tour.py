@@ -78,14 +78,14 @@ class MarkerTour(Mission):
         from geometry_msgs.msg import PoseWithCovarianceStamped
         self.marker_t = 0.0
         self.create_subscription(PoseWithCovarianceStamped, "/aruco/pose",
-                                 lambda m: setattr(self, "marker_t", time.time()), 10)
+                                 lambda m: setattr(self, "marker_t", time.monotonic()), 10)
 
     def on_drift(self, m):
-        self.drift, self.drift_t = (m.vector.x, m.vector.y), time.time()
+        self.drift, self.drift_t = (m.vector.x, m.vector.y), time.monotonic()
 
     def marker_age(self):
         """Seconds since the last ArUco pose (the EKF pose keeps coming without markers, predicted)."""
-        return time.time() - self.marker_t
+        return time.monotonic() - self.marker_t
 
     def flight_zone(self):
         """Axis-aligned box: room scan shrunk by the margin, and margin from each marker wall."""
@@ -236,8 +236,8 @@ class MarkerTour(Mission):
                 ex, ey, ez = tx - x, ty - y, tz - z
                 ok = math.hypot(ex, ey) < tol and abs(ez) < 0.1 and abs(eyaw) < math.radians(10)
             if ok:
-                reached_t[0] = reached_t[0] or time.time()
-                if time.time() - reached_t[0] > 0.6:
+                reached_t[0] = reached_t[0] or time.monotonic()
+                if time.monotonic() - reached_t[0] > 0.6:
                     self.send()
                     return False
             else:
@@ -250,7 +250,7 @@ class MarkerTour(Mission):
             # cancel the drift learnt by the EKF (the Tello drifts 5-10 cm/s on its own): without it the P-only
             # approach stopped ~20 cm short (sim, 10 cm/s drift: "not reached in time" three times); an integral
             # instead overshot by 20-30 cm
-            if time.time() - self.drift_t < 0.5:
+            if time.monotonic() - self.drift_t < 0.5:
                 vx, vy = vx - self.drift[0], vy - self.drift[1]
             last_err[0] = (ex, ey, ez, eyaw)
             c, s = math.cos(yaw), math.sin(yaw)
@@ -258,9 +258,9 @@ class MarkerTour(Mission):
             self.send((c * vx + s * vy) / M.K_X, (-s * vx + c * vy) / M.K_Y, clip(self.kp * ez, self.vz_max),
                       clip(self.kp_yaw * eyaw, self.w_max))
             return None
-        t0 = time.time()
+        t0 = time.monotonic()
         self.run(timeout, step, search_on_loss=False)  # goto handles the losses itself (turns, look_at)
-        if time.time() - t0 >= timeout - 0.05:
+        if time.monotonic() - t0 >= timeout - 0.05:
             e = last_err[0]
             self.say("  (not reached in time, going on" + (f": {math.hypot(e[0], e[1]) * 100:.0f} cm, height {e[2] * 100:+.0f} cm, "
                                                            f"heading {math.degrees(e[3]):+.0f} deg left)" if e else ")"))

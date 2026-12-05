@@ -53,7 +53,7 @@ class Teleop(Node):
     def on_tel(self, m):
         try:
             self.tel = json.loads(m.data)
-            self.tel_t = time.time()
+            self.tel_t = time.monotonic()
         except ValueError:
             pass
 
@@ -66,7 +66,7 @@ class Teleop(Node):
         """One line, rewritten in place: is the driver there, is the drone flying, last command."""
         if self.count_subscribers("/tello/cmd_vel_safe") == 0:
             line = "DRIVER NOT FOUND: start  ros2 launch tello_driver real.launch.py  first"
-        elif time.time() - self.tel_t > 2.0:
+        elif time.monotonic() - self.tel_t > 2.0:
             line = "driver found, waiting for telemetry..."
         else:
             fly = ("climbing (wait)" if self.tel.get("busy") else
@@ -123,10 +123,10 @@ class Teleop(Node):
             return
         else:
             return
-        self.cmd, self.until = t, time.time() + self.hold
+        self.cmd, self.until = t, time.monotonic() + self.hold
 
     def tick(self):
-        self.pub.publish(self.cmd if time.time() < self.until else Twist())
+        self.pub.publish(self.cmd if time.monotonic() < self.until else Twist())
 
 
 ARROWS = {b"\x1b[A": "UP", b"\x1b[B": "DOWN", b"\x1b[C": "RIGHT", b"\x1b[D": "LEFT",
@@ -176,9 +176,9 @@ def main():
                 node.key(k)
             node.tick()
             rclpy.spin_once(node, timeout_sec=0)
-            if time.time() - t_status > 0.3:
+            if time.monotonic() - t_status > 0.3:
                 node.status()
-                t_status = time.time()
+                t_status = time.monotonic()
     except KeyboardInterrupt:
         node.say("Ctrl+C: landing")
         node.pub.publish(Twist())

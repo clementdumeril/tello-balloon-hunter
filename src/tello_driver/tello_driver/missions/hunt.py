@@ -104,7 +104,7 @@ class Hunt(Strike):
             b = json.loads(m.data)
         except ValueError:
             return
-        now = time.time()
+        now = time.monotonic()
         d = b.get("diameter")
         if d and abs(d / 2.0 - self.balloon_r) > 0.005:
             self.say(f"  balloon diameter {d:.2f} m (from the external camera, its --diameter)")
@@ -118,7 +118,7 @@ class Hunt(Strike):
 
     def red_stable(self):
         """Median red position if it was seen steadily for `confirm` s and did not move, else None."""
-        now = time.time()
+        now = time.monotonic()
         h = [e for e in self.red if now - e[0] < self.confirm]
         if len(h) < 0.7 * 10 * self.confirm or now - h[-1][0] > 0.3 or h[0][0] > now - 0.8 * self.confirm:
             return None
@@ -127,13 +127,13 @@ class Hunt(Strike):
         return c if np.max(np.linalg.norm(P - c, axis=1)) < 0.15 else None
 
     def red_now(self):
-        h = [e for e in self.red if time.time() - e[0] < 0.5]
+        h = [e for e in self.red if time.monotonic() - e[0] < 0.5]
         return np.median(np.array([e[1:] for e in h]), axis=0) if len(h) >= 3 else None
 
     def wait_reason(self, text):
-        if text != self._why or time.time() - self._why_t > 3.0:
+        if text != self._why or time.monotonic() - self._why_t > 3.0:
             self.say(f"  red balloon: {text}")
-            self._why, self._why_t = text, time.time()
+            self._why, self._why_t = text, time.monotonic()
 
     def z_reach(self):
         """How far above/below the band the balloon centre may be: the drone, held in the band, still touches it
@@ -202,9 +202,9 @@ class Hunt(Strike):
     # ---------------------------------------------------------------- waiting in front of the wall
     def red_ready(self):
         """Balloon stable and reachable? Evaluated at most 5 times a second (it plans a trajectory)."""
-        if time.time() - self._ready_t < 0.2:
+        if time.monotonic() - self._ready_t < 0.2:
             return self._ready
-        self._ready_t = time.time()
+        self._ready_t = time.monotonic()
         self._ready = False
         B = self.red_stable()
         if B is not None and self.hit_at is not None and np.linalg.norm(B - self.hit_at) < 0.3:
@@ -249,8 +249,8 @@ class Hunt(Strike):
         n = self.visible(self.standby, self.face)[0]
         self.say(f"Holding at ({self.standby[0]:+.2f}, {self.standby[1]:+.2f}, {self.standby[2]:.2f}) m facing the "
                  f"marker 39 wall, ~{n} markers in view. Waiting for the red balloon (external camera).")
-        t0 = time.time()
-        while time.time() - t0 < self.wait_timeout:
+        t0 = time.monotonic()
+        while time.monotonic() - t0 < self.wait_timeout:
             if self.red_ready():
                 return True
             if self.pose_age() < 0.6 and np.linalg.norm(self.here() - self.standby) > 0.15:
@@ -282,7 +282,7 @@ class Hunt(Strike):
         if self.blind is None or self.blind["t_pose"] != self.pose[0]:   # a new loss: plan the way back
             p = np.array(self.pose[1:3])
             d = np.array([self.pad["x"], self.pad["y"]]) - p
-            self.blind = {"t_pose": self.pose[0], "t0": time.time(), "d": d, "there": False}
+            self.blind = {"t_pose": self.pose[0], "t0": time.monotonic(), "d": d, "there": False}
             self.abandon = True
             self.say(f"  markers lost for {age:.0f} s: flying back BLIND above the pad, {np.linalg.norm(d):.2f} m from "
                      f"the last known position ({p[0]:+.2f}, {p[1]:+.2f}), at {z_hold:.2f} m")
@@ -297,7 +297,7 @@ class Hunt(Strike):
         k = 1.0 / math.hypot(bx / self.K_body[0], by / self.K_body[1])   # real speed / command in that direction
         T = dist / (self.blind_u * k)
         cw = max(-0.3, min(0.3, 0.8 * wrap(self.search_yaw() - yaw)))   # keep the wall heading on the way
-        if time.time() - self.blind["t0"] < T and dist > 0.05:
+        if time.monotonic() - self.blind["t0"] < T and dist > 0.05:
             self.send(self.blind_u * bx, self.blind_u * by, cz, cw, blind=True)
             return
         if not self.blind["there"]:
@@ -307,12 +307,12 @@ class Hunt(Strike):
 
     def search_until_found(self, base_yaw, timeout=None):
         """run()'s search (markers lost outside a trajectory): the same as in track()."""
-        t0 = time.time()
+        t0 = time.monotonic()
         while self.pose_age() > 0.3:
             self.safety()
             self.lost_step()
             self.spin(1.0 / RATE)
-            if timeout and time.time() - t0 > timeout:
+            if timeout and time.monotonic() - t0 > timeout:
                 return False
         return True
 
@@ -339,7 +339,7 @@ class Hunt(Strike):
     # ---------------------------------------------------------------- attack
     def attack(self):
         """True when a dash was flown."""
-        t_seen = time.time()
+        t_seen = time.monotonic()
         B = self.red_stable()
         if B is None:
             return False
@@ -354,7 +354,7 @@ class Hunt(Strike):
             return False
         self.say(f"RED BALLOON at ({B[0]:+.2f}, {B[1]:+.2f}, {B[2]:.2f}) m: dash {traj.d:.2f} m in {traj.T:.1f} s, "
                  f"same heading ({self.visible(start, self.face)[0]} markers in view)")
-        t_dash = time.time()
+        t_dash = time.monotonic()
         r = self.track(traj, self.face, "dash", settle=0.4, tol=0.15)
         closest = self.closest_to(B, t_dash)
         # back along the same line to `before` m before the balloon centre (the side it came from)
@@ -386,7 +386,7 @@ class Hunt(Strike):
         best = 9.0
         with open(self.out / "tracking.csv") as f:
             for r in csv.DictReader(f):
-                if float(r["t"]) >= t0:
+                if float(r["t_steady"]) >= t0:
                     best = min(best, math.dist((float(r["x"]), float(r["y"]), float(r["z"])), B))
         return best
 
