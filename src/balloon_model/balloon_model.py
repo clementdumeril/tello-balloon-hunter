@@ -11,7 +11,7 @@ from matplotlib.animation import FuncAnimation, PillowWriter
 2. Live ROS simulation that subscribes to /ekf/pose and /ekf/velocity topics to detect real-time drone-balloon collisions.
 
 terminal command for running version 1: 
-src/balloon_model/balloon_model.py --multi-hit 3 --equilibrium --video --no-plots
+src/balloon_model/balloon_model.py --multi-hit 3 --equilibrium --randomize --video --no-plots
 
 terminal command for running version 2:
 first, launch the ekf node: ros2 launch tello_driver real.launch.py mock:=true (turn mock off if you have a real drone)
@@ -21,6 +21,7 @@ multi-hit: number of impacts to simulate, with tangential drone repositioning be
 equilibrium: start with the balloon hanging straight down at rest. turn off to start with the balloon tilted and swinging.
 video: save an animated GIF of the simulation (default filename: balloon_simulation.gif)
 no-plots: skip interactive diagnostic plots. plots show the balloon's position, velocity, and string tension over time, as well as a 3D trajectory plot.
+randomize: randomize the offline drone's approach direction and velocity on each run
 """
 
 # ============================================================
@@ -447,7 +448,14 @@ def scripted_multi_hit_drone_offset(elapsed, interval, start_normal, end_normal,
     return offset, offset_velocity
 
 
-def run_offline_simulation(video_path=None, show_plots=True, multi_hit=1, equilibrium=False):
+def run_offline_simulation(
+    video_path=None,
+    show_plots=True,
+    multi_hit=1,
+    equilibrium=False,
+    randomize=False,
+    random_seed=None,
+):
     """Run the original standalone simulation with a clearly synthetic impact example."""
     # Keep the no-ROS workflow, but run it only when requested as a script rather than during module import.
     if multi_hit < 1:
@@ -462,12 +470,27 @@ def run_offline_simulation(video_path=None, show_plots=True, multi_hit=1, equili
     states = np.zeros((6, n))
     states[:, 0] = state
     drone_radius = 0.10
+    # A missing seed draws fresh directions and approach velocities; a supplied seed makes them reproducible.
+    rng = np.random.default_rng(random_seed) if randomize or random_seed is not None else None
+    initial_angle = rng.uniform(-np.pi, np.pi) if rng is not None else np.pi / 2
     contact_normals = [
-        np.array([np.cos(np.pi / 2 + index * np.pi / 2),
-                  np.sin(np.pi / 2 + index * np.pi / 2), 0.0])
+        np.array([np.cos(initial_angle + index * np.pi / 2),
+                  np.sin(initial_angle + index * np.pi / 2), 0.0])
         for index in range(multi_hit)
     ]
-    drone_velocity = np.array([0.0, 0.5, 0.0])
+    initial_relative_velocity = None
+    if rng is None:
+        drone_velocity = np.array([0.0, 0.5, 0.0])
+    else:
+        # Vary forward and sideways impact speed; add it to balloon velocity at contact below.
+        initial_speed = rng.uniform(0.35, 0.8)
+        lateral_speed = rng.uniform(-0.3, 0.3)
+        initial_tangent = np.array([-contact_normals[0][1], contact_normals[0][0], 0.0])
+        initial_relative_velocity = initial_speed * contact_normals[0] + lateral_speed * initial_tangent
+        drone_velocity = np.zeros(3)
+        for index in range(1, multi_hit):
+            angle = rng.uniform(-np.pi, np.pi)
+            contact_normals[index] = np.array([np.cos(angle), np.sin(angle), 0.0])
     drone_positions = np.zeros((n, 3))
     completed_impacts = 0
 
@@ -478,6 +501,8 @@ def run_offline_simulation(video_path=None, show_plots=True, multi_hit=1, equili
         state = rk4_step(time[k], state, dt)
         if completed_impacts == 0 and time[k] < impact_times[0] <= time[k + 1]:
             # Place the synthetic drone at contact and compute its post-impact velocity from relative motion.
+            if initial_relative_velocity is not None:
+                drone_velocity = state[3:] + initial_relative_velocity
             contact_position = state[:3] - (R + drone_radius) * contact_normals[0]
             drone_positions[:k + 2] = (
                 contact_position - drone_velocity * (impact_times[0] - time[:k + 2, None])
@@ -713,6 +738,16 @@ if __name__ == "__main__":
             action="store_true",
             help="start with the balloon hanging straight down at rest",
         )
+        parser.add_argument(
+            "--randomize",
+            action="store_true",
+            help="randomize the offline drone's approach direction and velocity on each run",
+        )
+        parser.add_argument(
+            "--seed",
+            type=int,
+            help="seed the offline random path for reproducible results (also enables randomization)",
+        )
         arguments = parser.parse_args()
         if arguments.multi_hit < 1:
             parser.error("--multi-hit must be at least 1")
@@ -724,4 +759,6 @@ if __name__ == "__main__":
             show_plots=not arguments.no_plots,
             multi_hit=arguments.multi_hit,
             equilibrium=arguments.equilibrium,
+            randomize=arguments.randomize or arguments.seed is not None,
+            random_seed=arguments.seed,
         )
