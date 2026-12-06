@@ -1,0 +1,621 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tello Balloon Hunter</title>
+<meta name="description" content="A DJI Tello that localizes itself on wall markers with its own delay-compensated EKF, identified dynamics and a fixed external camera, then dashes through red balloons. EECS C106A/206A Fall 2026 final project.">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/aaaakshat/cm-web-fonts@latest/font/Serif/cmun-serif.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/aaaakshat/cm-web-fonts@latest/font/Typewriter/cmun-typewriter.css">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.16.9/katex.min.css">
+<style>
+/* VOICE   research project page, typeset like the paper it accompanies: short, exact, every number from the logs
+   PICTURE the unedited replay of the Dec 4 flight first; below it only real outputs: Graphviz graphs of the code
+           book, matplotlib figures regenerated from the flight logs, simulations that run the flight code itself
+   TYPE    Computer Modern Serif (figures use cmr10, the same face), Computer Modern Typewriter for code names
+   LAYOUT  compact: one 1120px column, text beside its figure, tabs instead of stacked plots */
+:root{color-scheme:light dark;
+--bg:light-dark(#ffffff,#0b0c0e);--ink:light-dark(#0e0f11,#ececee);--mute:light-dark(#62666e,#9a9ea7);
+--line:light-dark(#e9e9ec,#222429);--panel:light-dark(#f5f5f7,#141518);
+--tello:light-dark(#23853f,#52c474);--red:light-dark(#d1262a,#ff5a5a);--cam:light-dark(#0b84a8,#46c6e8)}
+*{box-sizing:border-box;min-width:0}
+html{scroll-padding-top:56px;scroll-behavior:smooth}
+@media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}}
+body{margin:0;background:var(--bg);color:var(--ink);font:18px/1.55 "Computer Modern Serif","Latin Modern Roman",Georgia,"Times New Roman",serif;overflow-x:clip;-webkit-font-smoothing:antialiased}
+a{color:inherit;text-underline-offset:3px;text-decoration-color:color-mix(in srgb,currentColor 35%,transparent)}
+a:hover{text-decoration-color:currentColor}
+img,video,svg{max-width:100%;display:block}
+code{font-family:"Computer Modern Typewriter","Latin Modern Mono",ui-monospace,Consolas,monospace;font-size:.92em;overflow-wrap:anywhere;background:var(--panel);padding:1px 5px;border-radius:5px}
+.wrap{max-width:1120px;margin:0 auto}
+.band{padding-block:clamp(26px,3vw,46px);padding-left:max(5vw,20px);padding-right:max(5vw,20px)}
+/* vertical table of contents: fixed rail on wide screens, a strip at the top on narrow ones */
+:root{--rail:0px}
+.rail{position:sticky;top:0;z-index:5;display:flex;align-items:center;gap:14px;padding:6px max(4vw,14px);background:color-mix(in srgb,var(--bg) 88%,transparent);backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);border-bottom:1px solid var(--line)}
+.rail .mark{font-variant:small-caps;letter-spacing:.04em;text-decoration:none;white-space:nowrap;font-weight:700;font-size:16px}
+.rail ol{list-style:none;margin:0;padding:0;display:flex;overflow-x:auto;scrollbar-width:none;counter-reset:r}
+.rail li{counter-increment:r;flex:none}
+.rail ol a{display:block;padding:7px 9px;color:var(--mute);text-decoration:none;font-size:14.5px}
+.rail ol a::before{content:counter(r) "\2002";font-variant-numeric:tabular-nums}
+.rail ol a:hover,.rail ol a.on{color:var(--ink)}
+.rail .ext{display:none}
+@media(max-width:640px){.rail .mark{display:none}}
+@media(min-width:1180px){
+:root{--rail:212px}
+html{scroll-padding-top:24px}
+body{padding-left:var(--rail)}
+.rail{position:fixed;left:0;top:0;bottom:0;width:var(--rail);flex-direction:column;align-items:stretch;gap:0;padding:44px 0 30px 34px;background:none;backdrop-filter:none;-webkit-backdrop-filter:none;border:0}
+.rail .mark{white-space:normal;font-size:17px;line-height:1.25;max-width:9em}
+.rail ol{display:block;position:relative;margin:30px 0 0;border-left:1px solid var(--line);overflow:visible}
+.rail ol::before{content:"";position:absolute;left:-1px;top:0;width:1px;height:calc(var(--p,0)*100%);background:var(--mute)}
+.rail ol a{padding:6px 0 6px 16px;margin-left:-1px;border-left:2px solid transparent;font-size:15px}
+.rail ol a.on{border-left-color:var(--ink)}
+.rail .ext{display:flex;flex-direction:column;gap:4px;margin:auto 0 0;font-variant:small-caps;letter-spacing:.03em;font-size:15px}
+.rail .ext a{color:var(--mute);text-decoration:none}.rail .ext a:hover{color:var(--ink)}
+.rail .ext a::after{content:" \2197";font-variant:normal}
+}
+/* title block, set like the first page of a paper */
+header{text-align:center;max-width:860px;margin:0 auto;padding-bottom:14px}
+.venue{font-variant:small-caps;letter-spacing:.06em;color:var(--mute);font-size:15px;margin:0 auto 18px;max-width:none}
+h1{font-size:clamp(36px,5vw,52px);line-height:1.08;margin:0 0 10px;font-weight:700;text-wrap:balance}
+.sub{font-size:clamp(18px,2vw,22px);line-height:1.4;margin:0 auto 22px;max-width:none}
+.authors{margin:0 auto 2px;font-size:17px;max-width:none}
+.authors span{color:var(--mute);margin:0 .6em}
+.affil{color:var(--mute);font-style:italic;font-size:16px;margin:0 auto 14px;max-width:none}
+.links{font-variant:small-caps;letter-spacing:.05em;font-size:16px;margin:0 auto;max-width:none}
+.links a{text-decoration:none;padding:2px 0;border-bottom:1px solid var(--line)}
+.links a:hover{border-bottom-color:currentColor}
+.links a+a{margin-left:1.6em}
+.abstract{max-width:640px;margin:30px auto 0;text-align:justify;hyphens:auto}
+.abstract h2{font-size:16px;text-align:center;margin:0 0 6px;font-variant:small-caps;letter-spacing:.06em}
+.abstract p{font-size:16.5px;line-height:1.5;max-width:none;margin:0}
+:focus-visible{outline:3px solid var(--cam);outline-offset:2px}
+.hero{max-width:1200px;margin:0 auto;padding:0 max(5vw,20px)}
+.hero video{width:100%;aspect-ratio:16/9;background:#14171c;border-radius:6px}
+.hero figcaption{max-width:860px;margin:10px auto 0}
+/* sections and figures numbered as in a paper */
+main{counter-reset:sec}
+main section{counter-increment:sec}
+main section h2::before{content:counter(sec) "\2003"}
+figcaption b.fn{color:var(--ink);font-weight:700}
+h2{font-size:clamp(26px,2.8vw,34px);line-height:1.12;margin:0 0 10px;font-weight:700;text-wrap:balance}
+h3{font-size:19px;margin:0 0 6px;line-height:1.3;font-weight:700}
+p{margin:0 0 14px;max-width:68ch}
+.two{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:clamp(24px,3.5vw,46px);align-items:start}
+.two.l{grid-template-columns:minmax(0,5fr) minmax(0,7fr)}
+.two.r{grid-template-columns:minmax(0,7fr) minmax(0,5fr)}
+@media(max-width:900px){.two,.two.l,.two.r{grid-template-columns:minmax(0,1fr)}}
+figure{margin:0}
+figcaption{color:var(--mute);font-size:14.5px;line-height:1.55;margin-top:10px}
+.plot{background:#fff;border-radius:14px;padding:clamp(8px,1.4vw,16px);box-shadow:inset 0 0 0 1px var(--line)}
+.plot img,.plot video{width:100%;height:auto}
+.plot svg{width:100%;height:auto;color:#0e0f11}
+.plot svg text{font-family:"Computer Modern Serif","Latin Modern Roman",Georgia,serif}
+.wide{margin-inline:calc(50% - min(720px, (100vw - var(--rail))/2 - max(2.5vw,12px)))}
+.mt{margin-top:clamp(20px,2.6vw,32px)}
+.eq{overflow-x:auto;overflow-y:hidden;padding:2px 0;margin:4px 0 14px}
+.katex{font-size:1.04em}
+.tabs{display:flex;flex-wrap:wrap;gap:24px;margin:0 0 12px;border-bottom:1px solid var(--line)}
+.tabs button{font:inherit;font-size:16px;min-height:40px;padding:0 2px;margin-bottom:-1px;border:0;border-bottom:2px solid transparent;border-radius:0;background:none;color:var(--mute);cursor:pointer}
+.tabs button:hover{color:var(--ink)}
+.tabs button[aria-selected=true]{color:var(--ink);border-bottom-color:var(--ink)}
+table{border-collapse:collapse;width:100%;font-size:15px;margin:4px 0 6px}
+th,td{text-align:left;padding:8px 8px;border-bottom:1px solid var(--line);vertical-align:top}
+th{font-weight:500;color:var(--mute);font-size:13.5px}
+td.n,th.n{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
+.hit{color:var(--tello);font-weight:600}.miss{color:var(--red);font-weight:600}
+details{margin:18px 0 0;border-radius:12px;background:var(--panel)}
+summary{cursor:pointer;padding:12px 16px;font-weight:700;list-style:none;display:flex;justify-content:space-between;gap:12px;min-height:44px;align-items:center}
+summary::-webkit-details-marker{display:none}
+summary::after{content:"+";font-size:22px;line-height:1;color:var(--mute)}
+details[open] summary::after{content:"−"}
+details>div{padding:4px 16px 16px}
+.gallery{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:24px}
+.gallery video,.vid{width:100%;aspect-ratio:16/9;background:#14171c;border-radius:12px}
+ul.plain{padding-left:20px;margin:0}
+ul.plain li{margin-bottom:8px;max-width:72ch}
+ul.plain li::marker{color:var(--mute)}
+footer{border-top:1px solid var(--line);color:var(--mute);font-size:14.5px}
+footer .in{max-width:1120px;margin:0 auto;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr));gap:24px}
+footer b{color:var(--ink);font-weight:600}
+footer p{margin:0 0 6px}
+@media(max-width:600px){body{font-size:16.5px}table{font-size:13.5px}th,td{padding:6px 4px}}
+</style>
+</head>
+<body>
+
+<nav class="rail" aria-label="Sections">
+<a class="mark" href="#top">Tello Balloon Hunter</a>
+<ol>
+<li><a href="#system">System</a></li>
+<li><a href="#identification">Identification</a></li>
+<li><a href="#ekf">EKF</a></li>
+<li><a href="#latency">Latency</a></li>
+<li><a href="#balloons">Balloons</a></li>
+<li><a href="#hunt">Hunt</a></li>
+<li><a href="#simulation">Simulation</a></li>
+<li><a href="#limits">Limits</a></li>
+</ol>
+<p class="ext"><a href="https://github.com/clementdumeril/tello-balloon-hunter">Code</a><a href="https://github.com/clementdumeril/tello-balloon-hunter/tree/main/docs/book">Code book</a></p>
+</nav>
+
+<header id="top" class="band">
+<p class="venue">EECS C106A / 206A Final Project · Fall 2026</p>
+<h1>Tello Balloon Hunter</h1>
+<p class="sub">Marker localization with a delay-compensated EKF<br>and balloon interception on a DJI Tello</p>
+<p class="authors">Clement Dumeril<span>·</span>Miles Young<span>·</span>Nix Gandham<span>·</span>Samina Farhin</p>
+<p class="affil">University of California, Berkeley</p>
+<p class="links"><a href="https://github.com/clementdumeril/tello-balloon-hunter">Code</a><a href="https://github.com/clementdumeril/tello-balloon-hunter/tree/main/docs/book">Code book</a><a href="#hunt">Results</a></p>
+<div class="abstract">
+<h2>Abstract</h2>
+<p>A DJI Tello finds its position from printed wall markers through its own delay-compensated EKF, flies on an identified model of its dynamics, and dashes through red balloons located by a fixed webcam. Everything runs in ROS 2 Jazzy on one laptop; the figures below are regenerated from the flight logs and from simulations that run the flight code itself.</p>
+</div>
+</header>
+<figure class="hero">
+<video src="media/hunt_dec4_3hits.mp4" poster="media/hunt_dec4_3hits.jpg" controls muted autoplay loop playsinline preload="metadata" aria-label="Replay of the December 4 hunt flight"></video>
+<figcaption>Hunt flight of December 4, 20:41, unedited (88 s), rebuilt from its recorded ROS topics by <code>tools/flight_video.py</code>. EKF track in orange, Tello camera in green, fixed Logitech in cyan, balloon in red.</figcaption>
+</figure>
+
+<main>
+<section id="system" class="band wrap">
+<h2>System</h2>
+<p>One Windows laptop runs ROS 2 Jazzy in WSL2 and talks to the Tello over Wi-Fi. The drone locates itself from 38 ArUco markers seen by its own camera. A fixed Logitech C922 locates the balloons in the same <code>map</code> frame.</p>
+<figure class="plot wide">
+<!--SVG:ros_graph-->
+<svg role="img" aria-label="ROS 2 node and topic graph of real.launch.py"
+ viewBox="0.00 0.00 1804.87 581.00" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">
+<g id="graph0" class="graph" transform="scale(1 1) rotate(0) translate(4 577)">
+<title>G</title>
+<g id="clust1" class="cluster">
+<title>cluster_launch</title>
+<polygon fill="transparent" stroke="#888888" stroke-dasharray="5,2" points="283.87,-8 283.87,-338 1751.87,-338 1751.87,-8 283.87,-8"/>
+<text text-anchor="middle" x="1017.87" y="-325.2" font-family="Helvetica,sans-Serif" font-weight="bold" font-size="11.00">real.launch.py</text>
+</g>
+<g id="node1" class="node">
+<title>tello</title>
+<ellipse fill="#fde2c8" stroke="black" cx="66.93" cy="-208" rx="62.87" ry="62.87"/>
+<ellipse fill="none" stroke="black" cx="66.93" cy="-208" rx="66.87" ry="66.87"/>
+<text text-anchor="middle" x="66.93" y="-211.8" font-family="Times" font-size="14.00">DJI Tello</text>
+<text text-anchor="middle" x="66.93" y="-196.8" font-family="Times" font-size="14.00">(Wi&#45;Fi UDP)</text>
+</g>
+<g id="node3" class="node">
+<title>driver</title>
+<path fill="#cfe3ff" stroke="black" d="M476.87,-228C476.87,-228 303.87,-228 303.87,-228 297.87,-228 291.87,-222 291.87,-216 291.87,-216 291.87,-202 291.87,-202 291.87,-196 297.87,-190 303.87,-190 303.87,-190 476.87,-190 476.87,-190 482.87,-190 488.87,-196 488.87,-202 488.87,-202 488.87,-216 488.87,-216 488.87,-222 482.87,-228 476.87,-228"/>
+<text text-anchor="middle" x="390.37" y="-212.8" font-family="Times" font-size="14.00">tello_driver</text>
+<text text-anchor="middle" x="390.37" y="-197.8" font-family="Times" font-size="14.00">(driver.py + safety.py + zone.py)</text>
+</g>
+<g id="edge1" class="edge">
+<title>tello&#45;&gt;driver</title>
+<path fill="none" stroke="#555555" d="M134.14,-208.21C176.61,-208.34 232.73,-208.51 281.52,-208.66"/>
+<polygon fill="#555555" stroke="#555555" points="281.81,-212.17 291.82,-208.7 281.83,-205.17 281.81,-212.17"/>
+<text text-anchor="middle" x="212.87" y="-224.4" font-family="Times" font-size="12.00">H.264 video 30 fps</text>
+<text text-anchor="middle" x="212.87" y="-211.4" font-family="Times" font-size="12.00">telemetry 10 Hz</text>
+</g>
+<g id="node2" class="node">
+<title>logi</title>
+<path fill="#fde2c8" stroke="black" d="M928.87,-384C928.87,-384 721.87,-384 721.87,-384 715.87,-384 709.87,-378 709.87,-372 709.87,-372 709.87,-358 709.87,-358 709.87,-352 715.87,-346 721.87,-346 721.87,-346 928.87,-346 928.87,-346 934.87,-346 940.87,-352 940.87,-358 940.87,-358 940.87,-372 940.87,-372 940.87,-378 934.87,-384 928.87,-384"/>
+<text text-anchor="middle" x="825.37" y="-368.8" font-family="Times" font-size="14.00">Logitech C922</text>
+<text text-anchor="middle" x="825.37" y="-353.8" font-family="Times" font-size="14.00">(Windows: tools/ext_camera.py detect)</text>
+</g>
+<g id="node8" class="node">
+<title>balloons</title>
+<path fill="#fde2c8" stroke="black" d="M1311.37,-310C1311.37,-310 1213.37,-310 1213.37,-310 1207.37,-310 1201.37,-304 1201.37,-298 1201.37,-298 1201.37,-284 1201.37,-284 1201.37,-278 1207.37,-272 1213.37,-272 1213.37,-272 1311.37,-272 1311.37,-272 1317.37,-272 1323.37,-278 1323.37,-284 1323.37,-284 1323.37,-298 1323.37,-298 1323.37,-304 1317.37,-310 1311.37,-310"/>
+<text text-anchor="middle" x="1262.37" y="-294.8" font-family="Times" font-size="14.00">tello_balloons</text>
+<text text-anchor="middle" x="1262.37" y="-279.8" font-family="Times" font-size="14.00">(balloons_node.py)</text>
+</g>
+<g id="edge19" class="edge">
+<title>logi&#45;&gt;balloons</title>
+<path fill="none" stroke="#555555" d="M938.11,-345.99C1017.84,-332.43 1122.63,-314.6 1190.97,-302.98"/>
+<polygon fill="#555555" stroke="#555555" points="1191.93,-306.36 1201.2,-301.24 1190.75,-299.46 1191.93,-306.36"/>
+<text text-anchor="middle" x="1058.37" y="-354.4" font-family="Times" font-size="12.00">UDP 9870 balloons (JSON)</text>
+<text text-anchor="middle" x="1058.37" y="-341.4" font-family="Times" font-size="12.00">UDP 9871 image (JPEG pieces)</text>
+</g>
+<g id="edge2" class="edge">
+<title>driver&#45;&gt;tello</title>
+<path fill="none" stroke="#555555" d="M291.57,-192.37C280.56,-190.99 269.49,-189.81 258.87,-189 218.09,-185.89 207.57,-185.13 166.87,-189 158.94,-189.75 150.71,-190.84 142.53,-192.12"/>
+<polygon fill="#555555" stroke="#555555" points="141.9,-188.67 132.6,-193.76 143.04,-195.58 141.9,-188.67"/>
+<text text-anchor="middle" x="212.87" y="-192.4" font-family="Times" font-size="12.00">rc a b c d &#160;20 Hz</text>
+</g>
+<g id="node4" class="node">
+<title>loc</title>
+<path fill="#d7f2d0" stroke="black" d="M875.87,-158C875.87,-158 774.87,-158 774.87,-158 768.87,-158 762.87,-152 762.87,-146 762.87,-146 762.87,-132 762.87,-132 762.87,-126 768.87,-120 774.87,-120 774.87,-120 875.87,-120 875.87,-120 881.87,-120 887.87,-126 887.87,-132 887.87,-132 887.87,-146 887.87,-146 887.87,-152 881.87,-158 875.87,-158"/>
+<text text-anchor="middle" x="825.37" y="-142.8" font-family="Times" font-size="14.00">aruco_localizer</text>
+<text text-anchor="middle" x="825.37" y="-127.8" font-family="Times" font-size="14.00">(aruco_localizer.py)</text>
+</g>
+<g id="edge3" class="edge">
+<title>driver&#45;&gt;loc</title>
+<path fill="none" stroke="#555555" d="M459.75,-189.98C479.66,-184.91 501.53,-179.8 521.87,-176 600.2,-161.37 691.07,-151.14 752.61,-145.21"/>
+<polygon fill="#555555" stroke="#555555" points="752.98,-148.69 762.6,-144.26 752.32,-141.72 752.98,-148.69"/>
+<text text-anchor="middle" x="599.37" y="-192.4" font-family="Times" font-size="12.00">/tello/image_raw</text>
+<text text-anchor="middle" x="599.37" y="-179.4" font-family="Times" font-size="12.00">/tello/camera_info</text>
+</g>
+<g id="node5" class="node">
+<title>ekf</title>
+<path fill="#f6d6f2" stroke="black" d="M1336.87,-247C1336.87,-247 1187.87,-247 1187.87,-247 1181.87,-247 1175.87,-241 1175.87,-235 1175.87,-235 1175.87,-221 1175.87,-221 1175.87,-215 1181.87,-209 1187.87,-209 1187.87,-209 1336.87,-209 1336.87,-209 1342.87,-209 1348.87,-215 1348.87,-221 1348.87,-221 1348.87,-235 1348.87,-235 1348.87,-241 1342.87,-247 1336.87,-247"/>
+<text text-anchor="middle" x="1262.37" y="-231.8" font-family="Times" font-size="14.00">tello_ekf</text>
+<text text-anchor="middle" x="1262.37" y="-216.8" font-family="Times" font-size="14.00">(ekf_node.py + ekf_core.py)</text>
+</g>
+<g id="edge6" class="edge">
+<title>driver&#45;&gt;ekf</title>
+<path fill="none" stroke="#555555" d="M489.12,-220.99C552.04,-228.1 635.65,-236.4 709.87,-240 869.65,-247.76 1055.71,-240.28 1165.73,-234.15"/>
+<polygon fill="#555555" stroke="#555555" points="1166.03,-237.64 1175.81,-233.58 1165.63,-230.65 1166.03,-237.64"/>
+<text text-anchor="middle" x="825.37" y="-259.4" font-family="Times" font-size="12.00">/tello/telemetry</text>
+<text text-anchor="middle" x="825.37" y="-246.4" font-family="Times" font-size="12.00">/tello/rc_sent</text>
+</g>
+<g id="node7" class="node">
+<title>rec</title>
+<path fill="#e9e9e9" stroke="black" d="M1731.87,-113C1731.87,-113 1648.87,-113 1648.87,-113 1642.87,-113 1636.87,-107 1636.87,-101 1636.87,-101 1636.87,-89 1636.87,-89 1636.87,-83 1642.87,-77 1648.87,-77 1648.87,-77 1731.87,-77 1731.87,-77 1737.87,-77 1743.87,-83 1743.87,-89 1743.87,-89 1743.87,-101 1743.87,-101 1743.87,-107 1737.87,-113 1731.87,-113"/>
+<text text-anchor="middle" x="1690.37" y="-91.3" font-family="Times" font-size="14.00">session_recorder</text>
+</g>
+<g id="edge16" class="edge">
+<title>driver&#45;&gt;rec</title>
+<path fill="none" stroke="#555555" stroke-dasharray="1,5" d="M409.98,-189.68C433.54,-166.72 476.54,-129.56 521.87,-114 567.08,-98.48 1334.07,-87.7 1381.87,-87 1456.97,-85.91 1475.79,-84.83 1550.87,-87 1575.61,-87.71 1602.81,-89.14 1626.51,-90.6"/>
+<polygon fill="#555555" stroke="#555555" points="1626.58,-94.11 1636.78,-91.25 1627.02,-87.13 1626.58,-94.11"/>
+<text text-anchor="middle" x="1058.37" y="-97.4" font-family="Times" font-size="12.00">telemetry, rc_sent</text>
+</g>
+<g id="node10" class="node">
+<title>mission</title>
+<path fill="#ffd9d9" stroke="black" d="M1784.87,-432.5C1784.87,-432.5 1595.87,-432.5 1595.87,-432.5 1589.87,-432.5 1583.87,-426.5 1583.87,-420.5 1583.87,-420.5 1583.87,-361.5 1583.87,-361.5 1583.87,-355.5 1589.87,-349.5 1595.87,-349.5 1595.87,-349.5 1784.87,-349.5 1784.87,-349.5 1790.87,-349.5 1796.87,-355.5 1796.87,-361.5 1796.87,-361.5 1796.87,-420.5 1796.87,-420.5 1796.87,-426.5 1790.87,-432.5 1784.87,-432.5"/>
+<text text-anchor="middle" x="1690.37" y="-417.3" font-family="Times" font-size="14.00">mission / teleop</text>
+<text text-anchor="middle" x="1690.37" y="-402.3" font-family="Times" font-size="14.00">(2nd terminal)</text>
+<text text-anchor="middle" x="1690.37" y="-387.3" font-family="Times" font-size="14.00">tello_hunt, tello_patrol, tello_strike,</text>
+<text text-anchor="middle" x="1690.37" y="-372.3" font-family="Times" font-size="14.00">tello_marker_tour, tello_goto,</text>
+<text text-anchor="middle" x="1690.37" y="-357.3" font-family="Times" font-size="14.00">tello_teleop, tello_step_test</text>
+</g>
+<g id="edge12" class="edge">
+<title>driver&#45;&gt;mission</title>
+<path fill="none" stroke="#555555" stroke-dasharray="5,2" d="M413.75,-228.07C463.17,-268.76 586.99,-363.15 709.87,-397 1012.31,-480.33 1387.52,-440.44 1573.55,-411.65"/>
+<polygon fill="#555555" stroke="#555555" points="1574.29,-415.08 1583.63,-410.08 1573.21,-408.17 1574.29,-415.08"/>
+<text text-anchor="middle" x="1058.37" y="-462.4" font-family="Times" font-size="12.00">/tello/telemetry</text>
+<text text-anchor="middle" x="1058.37" y="-449.4" font-family="Times" font-size="12.00">param flight_zone_file</text>
+</g>
+<g id="edge8" class="edge">
+<title>loc&#45;&gt;driver</title>
+<path fill="none" stroke="#555555" d="M762.64,-128.65C700.66,-120.46 602.99,-113.6 521.87,-135 486.05,-144.45 449.75,-166.24 424.56,-183.74"/>
+<polygon fill="#555555" stroke="#555555" points="422.25,-181.08 416.13,-189.73 426.31,-186.79 422.25,-181.08"/>
+<text text-anchor="middle" x="599.37" y="-138.4" font-family="Times" font-size="12.00">/aruco/nearest_marker</text>
+</g>
+<g id="edge5" class="edge">
+<title>loc&#45;&gt;ekf</title>
+<path fill="none" stroke="#555555" d="M888.12,-147.98C973.18,-160.43 1118.66,-182.09 1142.87,-188 1162.26,-192.74 1183.02,-199.23 1201.65,-205.61"/>
+<polygon fill="#555555" stroke="#555555" points="1200.59,-208.95 1211.18,-208.93 1202.89,-202.34 1200.59,-208.95"/>
+<text text-anchor="middle" x="1058.37" y="-191.4" font-family="Times" font-size="12.00">/aruco/pose</text>
+</g>
+<g id="edge17" class="edge">
+<title>loc&#45;&gt;rec</title>
+<path fill="none" stroke="#555555" stroke-dasharray="1,5" d="M888.07,-136.71C973.06,-133.45 1118.46,-127.5 1142.87,-124 1157.8,-121.86 1160.92,-118.1 1175.87,-116 1336.99,-93.4 1529.12,-92.34 1626.33,-93.6"/>
+<polygon fill="#555555" stroke="#555555" points="1626.52,-97.11 1636.57,-93.75 1626.62,-90.11 1626.52,-97.11"/>
+<text text-anchor="middle" x="1262.37" y="-119.4" font-family="Times" font-size="12.00">pose, debug image</text>
+</g>
+<g id="node9" class="node">
+<title>rviz</title>
+<path fill="#fff6c0" stroke="black" d="M1705.37,-198C1705.37,-198 1675.37,-198 1675.37,-198 1669.37,-198 1663.37,-192 1663.37,-186 1663.37,-186 1663.37,-174 1663.37,-174 1663.37,-168 1669.37,-162 1675.37,-162 1675.37,-162 1705.37,-162 1705.37,-162 1711.37,-162 1717.37,-168 1717.37,-174 1717.37,-174 1717.37,-186 1717.37,-186 1717.37,-192 1711.37,-198 1705.37,-198"/>
+<text text-anchor="middle" x="1690.37" y="-176.3" font-family="Times" font-size="14.00">RViz 2</text>
+</g>
+<g id="edge14" class="edge">
+<title>loc&#45;&gt;rviz</title>
+<path fill="none" stroke="#555555" d="M888.09,-138.49C1060.31,-137.09 1534.6,-133.48 1550.87,-136 1586.73,-141.56 1626.01,-154.76 1653.55,-165.26"/>
+<polygon fill="#555555" stroke="#555555" points="1652.55,-168.63 1663.14,-168.99 1655.09,-162.11 1652.55,-168.63"/>
+<text text-anchor="middle" x="1262.37" y="-152.4" font-family="Times" font-size="12.00">/aruco/debug_image</text>
+<text text-anchor="middle" x="1262.37" y="-139.4" font-family="Times" font-size="12.00">/aruco/sight_lines</text>
+</g>
+<g id="edge10" class="edge">
+<title>loc&#45;&gt;mission</title>
+<path fill="none" stroke="#555555" d="M862.43,-158.14C950.08,-204.61 1167.68,-319.89 1175.87,-323 1264.02,-356.55 1288.59,-360 1381.87,-374 1444.71,-383.43 1515.49,-387.77 1573.29,-389.71"/>
+<polygon fill="#555555" stroke="#555555" points="1573.45,-393.22 1583.55,-390.04 1573.67,-386.22 1573.45,-393.22"/>
+<text text-anchor="middle" x="1262.37" y="-371.4" font-family="Times" font-size="12.00">/aruco/pose, /aruco/ids</text>
+</g>
+<g id="edge7" class="edge">
+<title>ekf&#45;&gt;driver</title>
+<path fill="none" stroke="#555555" d="M1175.73,-221.2C1111.22,-216.43 1020.55,-210.48 940.87,-208 838.25,-204.8 812.53,-207.84 709.87,-208 639.68,-208.11 560.79,-208.36 499.08,-208.58"/>
+<polygon fill="#555555" stroke="#555555" points="498.93,-205.08 488.94,-208.61 498.95,-212.08 498.93,-205.08"/>
+<text text-anchor="middle" x="825.37" y="-224.4" font-family="Times" font-size="12.00">/ekf/pose /ekf/velocity</text>
+<text text-anchor="middle" x="825.37" y="-211.4" font-family="Times" font-size="12.00">/ekf/drift</text>
+</g>
+<g id="edge18" class="edge">
+<title>ekf&#45;&gt;rec</title>
+<path fill="none" stroke="#555555" stroke-dasharray="1,5" d="M1310.21,-208.89C1322.96,-203.23 1336.63,-196.74 1348.87,-190 1364.31,-181.5 1365.7,-175.04 1381.87,-168 1462.69,-132.82 1563.17,-113.04 1626.81,-103.2"/>
+<polygon fill="#555555" stroke="#555555" points="1627.33,-106.66 1636.7,-101.7 1626.29,-99.73 1627.33,-106.66"/>
+<text text-anchor="middle" x="1466.37" y="-171.4" font-family="Times" font-size="12.00">/ekf/pose</text>
+</g>
+<g id="edge13" class="edge">
+<title>ekf&#45;&gt;rviz</title>
+<path fill="none" stroke="#555555" d="M1348.91,-209.39C1359.96,-207.36 1371.16,-205.5 1381.87,-204 1479.47,-190.36 1595.67,-183.93 1653.27,-181.39"/>
+<polygon fill="#555555" stroke="#555555" points="1653.49,-184.88 1663.33,-180.96 1653.19,-177.89 1653.49,-184.88"/>
+<text text-anchor="middle" x="1466.37" y="-220.4" font-family="Times" font-size="12.00">TF map→base_link</text>
+<text text-anchor="middle" x="1466.37" y="-207.4" font-family="Times" font-size="12.00">/ekf/path</text>
+</g>
+<g id="edge9" class="edge">
+<title>ekf&#45;&gt;mission</title>
+<path fill="none" stroke="#555555" d="M1322.56,-247.08C1331.61,-250.87 1340.66,-255.19 1348.87,-260 1365.45,-269.74 1364.37,-280.01 1381.87,-288 1451,-319.55 1482.28,-281.27 1550.87,-314 1568.75,-322.54 1567.27,-333.16 1583.87,-344 1583.95,-344.06 1584.04,-344.12 1584.13,-344.17"/>
+<polygon fill="#555555" stroke="#555555" points="1582.32,-347.17 1592.66,-349.47 1586.01,-341.22 1582.32,-347.17"/>
+<text text-anchor="middle" x="1466.37" y="-317.4" font-family="Times" font-size="12.00">/ekf/pose</text>
+</g>
+<g id="node6" class="node">
+<title>mmp</title>
+<path fill="#e9e9e9" stroke="black" d="M449.87,-74C449.87,-74 330.87,-74 330.87,-74 324.87,-74 318.87,-68 318.87,-62 318.87,-62 318.87,-50 318.87,-50 318.87,-44 324.87,-38 330.87,-38 330.87,-38 449.87,-38 449.87,-38 455.87,-38 461.87,-44 461.87,-50 461.87,-50 461.87,-62 461.87,-62 461.87,-68 455.87,-74 449.87,-74"/>
+<text text-anchor="middle" x="390.37" y="-52.3" font-family="Times" font-size="14.00">marker_map_publisher</text>
+</g>
+<g id="edge4" class="edge">
+<title>mmp&#45;&gt;loc</title>
+<path fill="none" stroke="#555555" stroke-dasharray="5,2" d="M461.9,-59.55C520.12,-63.52 604.62,-71.67 676.87,-88 707.84,-95 741.36,-106.28 768.61,-116.45"/>
+<polygon fill="#555555" stroke="#555555" points="767.38,-119.73 777.97,-119.99 769.86,-113.18 767.38,-119.73"/>
+<text text-anchor="middle" x="599.37" y="-104.4" font-family="Times" font-size="12.00">static TF map→aruco_i</text>
+<text text-anchor="middle" x="599.37" y="-91.4" font-family="Times" font-size="12.00">base_link→tello_camera_optical</text>
+</g>
+<g id="edge15" class="edge">
+<title>mmp&#45;&gt;rviz</title>
+<path fill="none" stroke="#555555" d="M462.2,-54.23C571.84,-51.59 789.28,-46.74 973.87,-45 1048.97,-44.29 1068.14,-37.39 1142.87,-45 1327.05,-63.76 1372.83,-78.2 1550.87,-129 1586.57,-139.19 1626.23,-154.18 1653.93,-165.28"/>
+<polygon fill="#555555" stroke="#555555" points="1652.62,-168.53 1663.2,-169.03 1655.24,-162.04 1652.62,-168.53"/>
+<text text-anchor="middle" x="1058.37" y="-74.4" font-family="Times" font-size="12.00">/aruco/map_markers /room/mesh</text>
+<text text-anchor="middle" x="1058.37" y="-61.4" font-family="Times" font-size="12.00">/room/free_space /room/flight_zone</text>
+<text text-anchor="middle" x="1058.37" y="-48.4" font-family="Times" font-size="12.00">/tello/body_markers</text>
+</g>
+<g id="edge21" class="edge">
+<title>balloons&#45;&gt;rviz</title>
+<path fill="none" stroke="#555555" d="M1323.39,-274.16C1342.05,-269.23 1362.73,-264.08 1381.87,-260 1456.33,-244.13 1477.32,-251.7 1550.87,-232 1586.82,-222.37 1626.45,-206.98 1654.07,-195.44"/>
+<polygon fill="#555555" stroke="#555555" points="1655.47,-198.65 1663.31,-191.53 1652.74,-192.2 1655.47,-198.65"/>
+<text text-anchor="middle" x="1466.37" y="-276.4" font-family="Times" font-size="12.00">/balloons/markers /balloons/image</text>
+<text text-anchor="middle" x="1466.37" y="-263.4" font-family="Times" font-size="12.00">static TF map→ext_camera_optical</text>
+</g>
+<g id="edge20" class="edge">
+<title>balloons&#45;&gt;mission</title>
+<path fill="none" stroke="#555555" d="M1313.87,-310.05C1334.7,-317.38 1359.22,-325.34 1381.87,-331 1455.73,-349.46 1476.18,-344.2 1550.87,-359 1558.35,-360.48 1566.06,-362.08 1573.81,-363.73"/>
+<polygon fill="#555555" stroke="#555555" points="1573.13,-367.16 1583.65,-365.85 1574.61,-360.32 1573.13,-367.16"/>
+<text text-anchor="middle" x="1466.37" y="-362.4" font-family="Times" font-size="12.00">/balloons</text>
+</g>
+<g id="edge11" class="edge">
+<title>mission&#45;&gt;driver</title>
+<path fill="none" stroke="#555555" d="M1583.71,-431.39C1366.93,-507.04 863.54,-644.91 521.87,-441 446.31,-395.91 410.96,-289.57 397.8,-238.03"/>
+<polygon fill="#555555" stroke="#555555" points="401.17,-237.07 395.39,-228.19 394.37,-238.73 401.17,-237.07"/>
+<text text-anchor="middle" x="1058.37" y="-563.4" font-family="Times" font-size="12.00">/tello/cmd_vel_safe</text>
+<text text-anchor="middle" x="1058.37" y="-550.4" font-family="Times" font-size="12.00">~/takeoff ~/land (services)</text>
+</g>
+</g>
+</svg>
+<!--/SVG:ros_graph-->
+</figure>
+<figcaption>Nodes and topics of <code>real.launch.py</code>, rendered with Graphviz from the code book's <code>docs/book/figures/ros_graph.dot</code> (<a href="media/ros_graph.svg">full size</a>).</figcaption>
+<div class="two l mt">
+<figure>
+<div class="plot"><!--SVG:tf_tree-->
+<svg role="img" aria-label="TF tree of the map frame"
+ viewBox="0.00 0.00 599.90 265.82" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">
+<g id="graph0" class="graph" transform="scale(1 1) rotate(0) translate(4 261.82)">
+<title>T</title>
+<g id="node1" class="node">
+<title>map</title>
+<ellipse fill="#fff6c0" stroke="black" cx="256.9" cy="-232.37" rx="120.83" ry="25.41"/>
+<text text-anchor="middle" x="256.9" y="-235.97" font-family="Times" font-size="13.00">map</text>
+<text text-anchor="middle" x="256.9" y="-221.97" font-family="Times" font-size="13.00">(floor under marker 49, z up)</text>
+</g>
+<g id="node2" class="node">
+<title>aruco_&lt;id&gt;</title>
+<ellipse fill="#f2f2f2" stroke="black" cx="49.9" cy="-121.46" rx="49.81" ry="18"/>
+<text text-anchor="middle" x="49.9" y="-118.06" font-family="Times" font-size="13.00">aruco_&lt;id&gt;</text>
+</g>
+<g id="edge1" class="edge">
+<title>map&#45;&gt;aruco_&lt;id&gt;</title>
+<path fill="none" stroke="black" d="M149.62,-220.51C108.44,-214.02 68.13,-204.01 54.9,-188.91 45.7,-178.4 44.06,-163.03 44.91,-149.71"/>
+<polygon fill="black" stroke="black" points="48.4,-149.93 46.01,-139.61 41.44,-149.16 48.4,-149.93"/>
+<text text-anchor="middle" x="120.9" y="-180.11" font-family="Times" font-size="11.00">static, marker_map_publisher</text>
+<text text-anchor="middle" x="120.9" y="-168.11" font-family="Times" font-size="11.00">(config/markers.yaml)</text>
+</g>
+<g id="node3" class="node">
+<title>base_link</title>
+<ellipse fill="#f2f2f2" stroke="black" cx="182.9" cy="-121.46" rx="42.91" ry="18"/>
+<text text-anchor="middle" x="182.9" y="-118.06" font-family="Times" font-size="13.00">base_link</text>
+</g>
+<g id="edge2" class="edge">
+<title>map&#45;&gt;base_link</title>
+<path fill="none" stroke="black" d="M219.78,-208C213.08,-202.42 206.71,-196 201.9,-188.91 194.01,-177.27 189.36,-162.36 186.64,-149.62"/>
+<polygon fill="black" stroke="black" points="190.04,-148.74 184.78,-139.54 183.15,-150.01 190.04,-148.74"/>
+<text text-anchor="middle" x="242.9" y="-174.11" font-family="Times" font-size="11.00">tello_ekf (filtered)</text>
+</g>
+<g id="node4" class="node">
+<title>base_link_aruco</title>
+<ellipse fill="#f2f2f2" stroke="black" cx="309.9" cy="-121.46" rx="66.15" ry="18"/>
+<text text-anchor="middle" x="309.9" y="-118.06" font-family="Times" font-size="13.00">base_link_aruco</text>
+</g>
+<g id="edge3" class="edge">
+<title>map&#45;&gt;base_link_aruco</title>
+<path fill="none" stroke="black" d="M276.62,-207.06C280.71,-201.33 284.73,-195.08 287.9,-188.91 294.29,-176.5 299.37,-161.85 303.04,-149.47"/>
+<polygon fill="black" stroke="black" points="306.45,-150.27 305.78,-139.7 299.71,-148.38 306.45,-150.27"/>
+<text text-anchor="middle" x="346.4" y="-174.11" font-family="Times" font-size="11.00">aruco_localizer (raw)</text>
+</g>
+<g id="node5" class="node">
+<title>ext_camera_optical</title>
+<ellipse fill="#fde2c8" stroke="black" cx="492.9" cy="-121.46" rx="98.99" ry="25.41"/>
+<text text-anchor="middle" x="492.9" y="-125.06" font-family="Times" font-size="13.00">ext_camera_optical</text>
+<text text-anchor="middle" x="492.9" y="-111.06" font-family="Times" font-size="13.00">(Logitech C922, fixed)</text>
+</g>
+<g id="edge4" class="edge">
+<title>map&#45;&gt;ext_camera_optical</title>
+<path fill="none" stroke="black" d="M335.27,-212.88C356.45,-206.56 379.01,-198.6 398.9,-188.91 419.1,-179.08 439.69,-165.07 456.42,-152.45"/>
+<polygon fill="black" stroke="black" points="459.01,-154.87 464.8,-146 454.74,-149.32 459.01,-154.87"/>
+<text text-anchor="middle" x="494.4" y="-180.11" font-family="Times" font-size="11.00">static, tello_balloons</text>
+<text text-anchor="middle" x="494.4" y="-168.11" font-family="Times" font-size="11.00">(config/ext_camera.yaml)</text>
+</g>
+<g id="node6" class="node">
+<title>tello_camera_optical</title>
+<ellipse fill="#f2f2f2" stroke="black" cx="182.9" cy="-18" rx="81.47" ry="18"/>
+<text text-anchor="middle" x="182.9" y="-14.6" font-family="Times" font-size="13.00">tello_camera_optical</text>
+</g>
+<g id="edge5" class="edge">
+<title>base_link&#45;&gt;tello_camera_optical</title>
+<path fill="none" stroke="black" d="M182.9,-103.25C182.9,-87.72 182.9,-64.62 182.9,-46.53"/>
+<polygon fill="black" stroke="black" points="186.4,-46.29 182.9,-36.3 179.4,-46.3 186.4,-46.29"/>
+<text text-anchor="middle" x="241.9" y="-69.2" font-family="Times" font-size="11.00">static, camera mount</text>
+<text text-anchor="middle" x="241.9" y="-57.2" font-family="Times" font-size="11.00">(5 cm ahead, optical axes)</text>
+</g>
+</g>
+</svg>
+<!--/SVG:tf_tree--></div>
+<figcaption>TF tree, from <code>docs/book/figures/tf_tree.dot</code>.</figcaption>
+</figure>
+<div>
+<p><code>map</code> has its origin on the floor under marker 49. The EKF publishes <code>map → base_link</code>, and the raw marker pose is kept apart as <code>base_link_aruco</code>. The markers and the Logitech are static transforms, solved once from the room.</p>
+</div>
+</div>
+</section>
+
+<section id="identification" class="band wrap">
+<div class="two l">
+<div>
+<h2>Identifying the drone</h2>
+<p>Each horizontal axis, from the velocity command $u$ to the velocity $v$, is a first-order lag with a delay, including the Tello's own controller:</p>
+<div class="eq">$$\tau\,\dot v(t) = K\,u(t-L) - v(t)$$</div>
+<p>An identification flight of 6 doublets per axis was fitted by grid search over $(\tau, L)$, with $K$ solved by least squares. Forward and sideways differ: $K_x = 0.66$, $K_y = 0.83$, and $L+\tau$ = 0.73 s and 0.85 s. On a separate validation flight, the fit is 81 / 67 / 87 % (forward / left / yaw), against 48 / 54 / 30 % for the previous model.</p>
+</div>
+<figure>
+<div class="tabs" role="tablist" aria-label="Identification figures">
+<button role="tab" id="ti1" aria-controls="pi1" aria-selected="true">(a) Fit</button>
+<button role="tab" id="ti2" aria-controls="pi2" aria-selected="false" tabindex="-1">(b) Cost map</button>
+<button role="tab" id="ti3" aria-controls="pi3" aria-selected="false" tabindex="-1">(c) Validation</button>
+</div>
+<div role="tabpanel" id="pi1" aria-labelledby="ti1" class="plot"><img src="media/fig_ident_fit.png" width="1540" height="748" alt="Measured position and fitted model for six forward and six sideways doublets"></div>
+<div role="tabpanel" id="pi2" aria-labelledby="ti2" class="plot" hidden><img src="media/fig_ident_costmap.png" width="1164" height="598" alt="Fit cost over delay and time constant, with a long valley" loading="lazy"></div>
+<div role="tabpanel" id="pi3" aria-labelledby="ti3" class="plot" hidden><img src="media/fig_ident_validation.png" width="1539" height="1088" alt="Validation flight: identified model against the previous one" loading="lazy"></div>
+<figcaption>Output of <code>identification/step_fit.py</code> on flights <code>step_20261113_180041</code> and <code>stepval_20261113_181035</code>. In the cost map, $L$ and $\tau$ trade off along a valley: only their sum is well determined.</figcaption>
+</figure>
+</div>
+</section>
+
+<section id="ekf" class="band wrap">
+<div class="two l">
+<div>
+<h2>A delay-compensated EKF</h2>
+<p>The filter state is</p>
+<div class="eq">$$\mathbf s = [\,x,\ y,\ z,\ v_x,\ v_y,\ v_z,\ \psi,\ b,\ d_x,\ d_y\,]^\top$$</div>
+<p>with $b$ the offset of the IMU heading and $(d_x, d_y)$ the drone's slow drift. Commands are applied $L_u$ = 0.35 s late through the model above. Marker poses describe the drone $L_v$ = 0.20 s ago, so they are applied at that time in a stored history, which is then replayed to now.</p>
+</div>
+<figure>
+<div class="plot"><img src="media/fig_ekf_blackout.png" width="1561" height="528" alt="EKF error and last-known-pose error versus time without markers, on two flights" loading="lazy"></div>
+<figcaption>Marker poses hidden for 5 s every 12 s on two real flights, replayed by <code>tools/ekf_replay.py</code> with the commands really sent. On the hunt, after 2 to 5 s blind, the EKF is 9–22 cm off where the last known pose is 24–52 cm off. In the first 1.5 s at speed the error (14 cm) is larger than the filter's own $\sigma$ (3–4 cm).</figcaption>
+</figure>
+</div>
+</section>
+
+<section id="latency" class="band wrap">
+<div class="two l">
+<div>
+<h2>Latency: from a crash to no gap</h2>
+<p>On December 3 the drone's images arrived 5 to 10 s late. The EKF refused 257 of 538 poses, and the camera failsafe landed the drone after 53 s.</p>
+<p>Three fixes made Dec 4 possible. A video reader now drops any image older than 0.3 s. Every timer moved to a monotonic clock, because the WSL clock jumped 1–2 s every 30 s: the longest rc silence went from 1.75 s to 0.18 s. A keeper stops Windows from dropping the drone's Wi-Fi.</p>
+</div>
+<figure>
+<div class="plot"><img src="media/fig_latency.png" width="1560" height="507" alt="Time since the last camera image and gaps between marker poses, December 3 and December 4" loading="lazy"></div>
+<figcaption>From the telemetry and pose logs of the two hunts. Dec 3: two video outages, the second one landing the drone, and a 12.3 s gap between poses. Dec 4: longest gap 0.28 s.</figcaption>
+</figure>
+</div>
+</section>
+
+<section id="balloons" class="band wrap">
+<div class="two r">
+<div>
+<h2>Balloons</h2>
+<p>The Logitech calibrates itself on the wall markers: intrinsics and pose in one solve, 1.02 px RMS. A colour mask finds the red balloon, its known diameter gives the depth, and it must stay within 15 cm for 1 s before the drone attacks.</p>
+<p>We also built a tethered-balloon model, a spherical pendulum with quadratic drag and impulse impacts (RK4, 1 ms), to study what a hit does. The flight code does not use it.</p>
+</div>
+<figure>
+<img src="media/balloon_model.gif" width="800" height="700" alt="Animated 3D simulation of a balloon on a string hit three times by the drone" loading="lazy" style="background:#fff;border-radius:14px;padding:6px;max-height:440px;width:auto;margin:0 auto">
+<figcaption><code>src/balloon_model/balloon_model.py</code>: three scripted impacts. No buoyancy term and no propeller wash yet.</figcaption>
+</figure>
+</div>
+</section>
+
+<section id="hunt" class="band wrap">
+<div class="two l">
+<figure>
+<div class="plot"><img src="media/fig_hunt_map.png" width="861" height="1061" alt="Top view of the room: markers, flight zone, drone track, planned dashes and the four balloons" loading="lazy"></div>
+<figcaption>Dec 4, flight 3, top view in the <code>map</code> frame: marker map, flight zone, the estimated track, the planned dashes and the Logitech.</figcaption>
+</figure>
+<div>
+<h2>The hunt</h2>
+<p>The drone holds at $(0.00, 1.70)$ m, facing the corner so that two walls of markers stay in view. When a balloon is stable it plans a quintic dash to 25 cm beyond the centre, and tracks it with the model's feedforward plus a PI on the EKF.</p>
+<table>
+<thead><tr><th>#</th><th class="n">Dash</th><th class="n">Closest</th><th>Result</th></tr></thead>
+<tbody>
+<tr><td>1</td><td class="n">1.02 m, 3.4 s</td><td class="n">18 cm</td><td class="hit">Hit</td></tr>
+<tr><td>2</td><td class="n">1.02 m, 3.4 s</td><td class="n">28 cm</td><td class="hit">Counted hit</td></tr>
+<tr><td>3</td><td class="n">1.38 m, 4.5 s</td><td class="n">14 cm</td><td class="hit">Hit, balloon moved 55 cm</td></tr>
+<tr><td>4</td><td class="n">0.72 m, 2.5 s</td><td class="n">—</td><td class="miss">Landed on the way back</td></tr>
+</tbody></table>
+<p style="margin-top:10px;font-size:15.5px;color:var(--mute)">Contact is below about 25 cm, so balloon 2 is a generous count. The drone took 0.2 s from "balloon ready" to the start of each dash.</p>
+</div>
+</div>
+<figure class="mt">
+<div class="plot"><img src="media/fig_hunt_dashes.png" width="1644" height="498" alt="The four dashes: planned path, estimated path, way back and the balloon seen by the Logitech" loading="lazy"></div>
+<figcaption>The four dashes from <code>tracking.csv</code>; the dotted circle is contact distance. Median tracking error: hold 6 cm, dash 20 cm, way back 35 cm. On the way back after dash 4, at up to 1.2 m/s, two poses jumped 43 and 53 cm and the zone guard landed the drone.</figcaption>
+</figure>
+<details>
+<summary>Other flights, including the ones that failed</summary>
+<div class="gallery">
+<figure><video src="media/hunt_dec4_flight1.mp4" poster="media/hunt_dec4_flight1.jpg" controls muted playsinline preload="none" aria-label="December 4, flight 1"></video>
+<figcaption>Dec 4, flight 1, code defaults (1.50 m, heading −90°): the markers left the image twice and a wrong pose landed the drone.</figcaption></figure>
+<figure><video src="media/first_flight_nov19.mp4" poster="media/first_flight_nov19.jpg" controls muted playsinline preload="none" aria-label="November 19 flight"></video>
+<figcaption>Nov 19: first autonomous legs with the EKF and the safety chain.</figcaption></figure>
+</div>
+</div>
+</details>
+</section>
+
+<section id="simulation" class="band wrap">
+<h2>Simulation with the flight code</h2>
+<p>The two controller simulations below run the project's own modules on a simulated clock. The drone is the fake drone's dynamics (<code>FakeWorld.step</code>, the identified model). The estimator is <code>DroneEKF</code>, fed with delayed noisy marker poses. The driver's <code>CommandFilter</code> runs at 20 Hz, and <code>Hunt.plan_dash</code> and <code>Strike.track</code> plan and track the dashes. Only the ROS messaging is replaced.</p>
+<div class="two mt">
+<figure>
+<div class="plot"><img src="media/fig_sim_hold.png" width="1580" height="1190" alt="Simulated position hold: positions, height, requested and sent rc commands, EKF sigma" loading="lazy"></div>
+<figcaption>Position hold and safety chain, with a 6 cm/s drift. After a forward push the hold settles within 6 cm of its target (1.5 cm on average). The ceiling guard brakes a climb toward the 2.6 m limit. With markers hidden, the hold lets go once $\sigma_{xy}$ passes 12 cm.</figcaption>
+</figure>
+<figure>
+<video class="vid" src="media/hunt_simulation.mp4" poster="media/hunt_simulation.jpg" controls muted playsinline preload="none" aria-label="The hunt on the fake drone"></video>
+<figcaption>The whole hunt with <code>mock:=true</code>: only the Tello is replaced, by a virtual camera rendering the real marker map with the identified dynamics and the 0.20 s video delay.</figcaption>
+</figure>
+</div>
+<figure class="mt">
+<div class="plot"><video src="media/sim_dashes.mp4" poster="media/sim_dashes.png" controls muted loop playsinline preload="none" width="1280" height="440" aria-label="The four dashes simulated against the flown ones"></video></div>
+<figcaption>The four Dec 4 dashes replanned from the real start points. The planner gives exactly the distances and durations of the flight log. In simulation the drone tracks within 3–6 cm rms, against a 20 cm median in flight: the model has no pose jumps, no motion blur and no moving balloon.</figcaption>
+</figure>
+</section>
+
+<section id="limits" class="band wrap">
+<h2>What does not work yet</h2>
+<ul class="plain">
+<li><b>One successful flight.</b> The 3 of 4 result is a single flight; we have no hit rate over many runs.</li>
+<li><b>The way back after a dash</b> is too fast and makes poses jump 40–50 cm. Refusing poses that move faster than the drone's own measured velocity would address it.</li>
+<li><b>The filter is overconfident at speed.</b> In the first second without markers its $\sigma$ is 3–4 times smaller than its real error.</li>
+<li><b>Simulation is optimistic.</b> It tracks dashes within 3–6 cm when the real drone does 20 cm, because it has no pose jumps or blur.</li>
+<li><b>Light, battery, heat.</b> Motion blur in a dim room, about two hunts per battery, and the drone at 77 °C after 92 s.</li>
+</ul>
+</section>
+</main>
+
+<footer class="band">
+<div class="in">
+<div><p><b>Team</b></p><p>Clement Dumeril, Miles Young, Nix Gandham, Samina Farhin</p><p>EECS C106A / 206A, UC Berkeley, Fall 2026</p></div>
+<div><p><b>Source</b></p><p><a href="https://github.com/clementdumeril/tello-balloon-hunter">github.com/clementdumeril/tello-balloon-hunter</a></p><p>Details of every file are in the code book (<code>docs/book</code>).</p></div>
+<div><p><b>Figures</b></p><p>Regenerated from the flight logs by <code>website/scripts/make_figures.py</code> and <code>sim_controller.py</code>.</p></div>
+</div>
+</footer>
+
+<script>
+document.querySelectorAll('[role=tablist]').forEach(list=>{
+  const tabs=[...list.querySelectorAll('[role=tab]')];
+  const pick=t=>{tabs.forEach(b=>{const on=b===t;b.setAttribute('aria-selected',on);b.tabIndex=on?0:-1;document.getElementById(b.getAttribute('aria-controls')).hidden=!on});t.focus()};
+  tabs.forEach((t,i)=>{t.onclick=()=>pick(t);t.onkeydown=e=>{const d=e.key==='ArrowRight'?1:e.key==='ArrowLeft'?-1:0;if(d){e.preventDefault();pick(tabs[(i+d+tabs.length)%tabs.length])}}});
+});
+</script>
+<script>
+document.querySelectorAll('figcaption').forEach((c,i)=>c.insertAdjacentHTML('afterbegin',`<b class="fn">Figure ${i+1}.</b> `));
+(()=>{const links=[...document.querySelectorAll('.rail ol a')],ol=document.querySelector('.rail ol');
+const secs=links.map(a=>document.querySelector(a.getAttribute('href')));
+const upd=()=>{const y=innerHeight*.35;let k=-1;secs.forEach((s,i)=>{if(s.getBoundingClientRect().top<y)k=i});
+if(innerHeight+scrollY>=document.documentElement.scrollHeight-4)k=secs.length-1;
+links.forEach((a,i)=>a.classList.toggle('on',i===k));
+const h=document.documentElement;ol.style.setProperty('--p',Math.min(1,h.scrollTop/Math.max(1,h.scrollHeight-innerHeight)))};
+addEventListener('scroll',upd,{passive:true});addEventListener('resize',upd);upd()})();
+</script>
+<script defer src="https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.16.9/katex.min.js"></script>
+<script defer src="https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.16.9/contrib/auto-render.min.js" onload="renderMathInElement(document.body,{delimiters:[{left:'$$',right:'$$',display:true},{left:'$',right:'$',display:false}],ignoredTags:['script','noscript','style','textarea','pre','code','option']})"></script>
+</body>
+</html>
