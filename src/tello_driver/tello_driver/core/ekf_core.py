@@ -13,7 +13,7 @@ The total delay command -> ArUco pose was ~0.5 s: L_u for the drone, L_v for the
 Measurements
   ArUco pose  [x, y, z, yaw]  taken L_v seconds ago: the filter goes back in time (stored states), applies the
               update there, and re-propagates to now with the stored inputs. Chi-square gate.
-  ToF height  z  (rejected over furniture by a gate: the bed reads 0.85 m less)
+  ToF height  z  (the floor steps of furniture are taken out first, FloorSteps; then a gate)
   IMU heading yaw + b  (keeps the heading when the markers are out of view)
 
 Without markers the position is predicted from the commands (dead reckoning): its covariance grows with the
@@ -30,6 +30,38 @@ IX, IY, IZ, IVX, IVY, IVZ, IYAW, IB, IDX, IDY = range(NX)
 
 def wrap(a):
     return math.atan2(math.sin(a), math.cos(a))
+
+
+class FloorSteps:
+    """The distance sensor measures down to whatever is below: over the bed it reads ~0.85 m less. Dec 4 (the hunt
+    that hit 3 balloons): flying over the edge of the bed, the reading fell 1.75 -> 0.90 m in 0.4 s, in steps of
+    13-20 cm, each one small enough to pass the height gate: the EKF believed the drone sank 23 cm, its pose jumped
+    25 cm and the drone flew 0.4 m too far towards the 46 wall. A change between two readings that the drone's own
+    vertical speed (telemetry vgz) does not explain is the FLOOR changing (bed, table, chair): it goes into an
+    offset, and reading + offset stays the height above the floor. The offset is dropped when the raw reading
+    agrees with the estimated height again (back above the floor)."""
+
+    def __init__(self, step=0.05, agree=0.06):
+        self.step, self.agree = step, agree
+        self.prev = None          # (t, reading)
+        self.offset = 0.0         # m: floor height under the drone (+0.85 over the bed)
+        self.n_steps = 0
+
+    def reset(self):
+        self.prev, self.offset = None, 0.0
+
+    def __call__(self, t, tof_m, vz, z_est):
+        """Height above the floor from the reading tof_m (m) at time t; vz: the drone's vertical speed (m/s, up),
+        z_est: the EKF height."""
+        if self.prev is not None and 0.0 < t - self.prev[0] < 0.5:
+            r = (tof_m - self.prev[1]) - vz * (t - self.prev[0])
+            if abs(r) > self.step:
+                self.offset -= r
+                self.n_steps += 1
+        self.prev = (t, tof_m)
+        if self.offset and abs(tof_m - z_est) < self.agree:
+            self.offset = 0.0
+        return tof_m + self.offset
 
 
 class DroneEKF:
@@ -53,6 +85,8 @@ class DroneEKF:
         self.meas = deque()                       # (t, kind, args) height / IMU updates, replayed after a rewind
         self.history_s = history_s
         self.rejected = 0
+        self.t_vps = -1e18     # last time the Tello's own velocity (optical flow) reported the motion
+        self.n_vel = 0         # Tello velocity updates used (video gaps)
         self.d_max = 0.10      # m/s, largest drift believed (position estimate can worsen if drift is larger than the cap) - NG
         self.t_pose = -1e18    # time of the last accepted marker pose
 
@@ -227,6 +261,16 @@ class DroneEKF:
             s0, P0, t0 = self.s, self.P, self.t
         else:
             t0, s0, P0 = self.hist[k]
+        gap = t_recv - self.t_pose
+        if gap > 0.25:
+            # no marker pose for a while (a video gap): the position predicted meanwhile is less certain than the
+            # model's noise says. Dec 4: 0.72 s without images while the drone accelerated, 23 cm behind, sigma
+            # 2.4 cm: the next 8 poses were rejected and the filter restarted (0.35 s more, then a jump). Up to 0.3 m/s
+            # of speed error during the gap: the pose that comes back is taken at once.
+            P0 = P0.copy()
+            q = (0.3 * min(gap, 2.0)) ** 2
+            P0[IX, IX] += q
+            P0[IY, IY] += q
         s1, P1, d2 = self._update(s0.copy(), P0.copy(), pose, s0[[IX, IY, IZ, IYAW]], H, R, angle_rows=(3,))
         if d2 > gate:
             self.rejected += 1
@@ -247,7 +291,7 @@ class DroneEKF:
         self.hist = deque(h for h in self.hist if h[0] <= t0)
         for tm, kind, args in [m for m in self.meas if m[0] > t0]:
             self.predict(tm)
-            {"h": self._height, "w": self._imu_yaw, "t": self._takeoff}[kind](*args)
+            {"h": self._height, "w": self._imu_yaw, "t": self._takeoff, "v": self._velocity}[kind](*args)
         self.predict(t_now)
         return True
 
@@ -271,6 +315,41 @@ class DroneEKF:
             self.P[IZ, IZ] += 0.03 ** 2
             return False
         self.s, self.P = s1, P1
+        return True
+
+    def update_tello_velocity(self, vgx, vgy, gap=0.12, sigma=0.15):
+        """The Tello's own velocity (telemetry vgx, vgy, dm/s, from its optical flow): x along its heading at takeoff
+        (the zero of its IMU heading), y to the RIGHT (fitted on the Dec 4 hunt: median error 0.09 m/s against the
+        marker poses). Used only during a video gap (no marker pose for `gap` s: Dec 4, 0.72 s without images while
+        the drone accelerated; the model said 0.22 m/s, the Tello 0.4 m/s, right) and only if its optical flow works
+        (it reported motion in the last 20 s: on the first flight of Dec 4 it said 0 all along). Call after
+        predict(now)."""
+        if not self.initialised or not getattr(self, "b_init", False):
+            return False
+        v = np.array([vgx, -vgy], float) / 10.0                 # forward, left at takeoff (m/s)
+        if np.linalg.norm(v) >= 0.1 and math.hypot(self.s[IVX], self.s[IVY]) > 0.15:
+            self.t_vps = self.t
+        if self.t - self.t_pose < gap or self.t - self.t_vps > 20.0:
+            return False
+        self.meas.append((self.t, "v", (v, sigma)))
+        return self._velocity(v, sigma)
+
+    def _velocity(self, v, sigma):
+        a = -self.s[IB]   # map heading of the IMU zero (yaw_imu = yaw + b)
+        c, sn = math.cos(a), math.sin(a)
+        z = np.array([c * v[0] - sn * v[1], sn * v[0] + c * v[1]])
+        H = np.zeros((2, NX))
+        H[0, IVX] = H[1, IVY] = 1.0
+        # without images the model is the only other source, and it was wrong by 0.15 m/s (Dec 4: K too small at
+        # that moment): its velocity is made less certain so that the Tello's own measurement counts
+        P = self.P.copy()
+        P[IVX, IVX] += 0.1 ** 2
+        P[IVY, IVY] += 0.1 ** 2
+        s1, P1, d2 = self._update(self.s, P, z, self.s[[IVX, IVY]], H, np.eye(2) * sigma ** 2)
+        if d2 > 13.8:   # chi-square, 2 values, 99.9 %
+            return False
+        self.s, self.P = s1, P1
+        self.n_vel += 1
         return True
 
     def update_imu_yaw(self, yaw_imu, sigma=math.radians(1.0)):

@@ -152,8 +152,12 @@ class FakeWorld:
         return img
 
     def state(self):
+        # like the real Tello (fitted on the Dec 4 hunt): vgx, vgy in dm/s in the frame of its heading zero (here the
+        # map x axis, as the fake "yaw" below is the map heading), y to the RIGHT
+        c, s = math.cos(self.yaw), math.sin(self.yaw)
+        vw = (c * self.v[0] - s * self.v[1], s * self.v[0] + c * self.v[1])
         return {"pitch": 0, "roll": 0, "yaw": int(round(-math.degrees(self.yaw))),
-                "vgx": int(round(self.v[0] * 10)), "vgy": int(round(self.v[1] * 10)), "vgz": int(round(-self.v[2] * 10)),
+                "vgx": int(round(vw[0] * 10)), "vgy": int(round(-vw[1] * 10)), "vgz": int(round(-self.v[2] * 10)),
                 "templ": 50, "temph": 52, "tof": int(self.p[2] * 100), "h": int(self.p[2] * 100) if self.flying else 0, "bat": 90,
                 "baro": float(self.p[2] * 100), "time": 0, "agx": 0.0, "agy": 0.0, "agz": -1000.0,
                 "true_x": round(float(self.p[0]), 3), "true_y": round(float(self.p[1]), 3), "true_z": round(float(self.p[2]), 3),

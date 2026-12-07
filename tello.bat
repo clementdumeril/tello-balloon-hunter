@@ -2,6 +2,9 @@
 rem Tello Balloon Hunter launcher (double-click, or from PowerShell in the repo folder: .\tello.bat hunt)
 rem   tello.bat          real drone: (room map), ROS (driver, localizer, EKF, RViz), a window for the commands
 rem   tello.bat hunt     the balloon hunt: (room map), Logitech calibration, balloon detection, ROS, tello_hunt
+rem   tello.bat tether   the same, tetherball: the red balloon hangs on a string, the drone hits it again and again
+rem   tello.bat hang     the hunt on the hanging balloon, no balloon model, attacks it again and again
+rem   tello.bat throw    throw the balloon: the drone chases it
 rem   tello.bat mock     fake drone, no Wi-Fi, no camera
 rem   tello.bat video    the video of the last flight (3D room, drone camera, Logitech), made after the flight
 rem RViz is OFF with the real drone (Dec 3: it takes 3 to 4 cores, the drone video got slow): add the word rviz to
@@ -36,6 +39,16 @@ set "N=%E%[0m"
 
 set "MODE=%~1"
 if "%MODE%"=="" set "MODE=real"
+rem tello.bat tether = the hunt in tetherball mode (the red balloon hangs on a string: hit it again and again)
+set "HUNT_EXTRA="
+if /i "%MODE%"=="tether" set "HUNT_EXTRA= -p tether:=true"
+if /i "%MODE%"=="tether" set "MODE=hunt"
+rem tello.bat hang = the hunt (no balloon model) on the hanging balloon: stops at its centre, attacks it again
+if /i "%MODE%"=="hang" set "HUNT_EXTRA= -p reattack:=true -p through:=0.0"
+if /i "%MODE%"=="hang" set "MODE=hunt"
+rem tello.bat throw = throw the balloon: the drone chases it
+if /i "%MODE%"=="throw" set "HUNT_EXTRA= -p chase:=true"
+if /i "%MODE%"=="throw" set "MODE=hunt"
 set "LAUNCH_ARGS="
 set "STEPS=5"
 if /i "%MODE%"=="hunt" set "STEPS=7"
@@ -168,7 +181,7 @@ echo %GO% [%S%/%STEPS%] ROS: driver, localizer, EKF, balloons  %LAUNCH_ARGS%
 start "Tello ROS - Ctrl+C here lands and stops everything" wsl.exe bash -c "%ROS_ENV% && ros2 launch tello_driver real.launch.py %LAUNCH_ARGS%; echo; read -p 'ROS stopped. Press ENTER to close.'"
 echo %OK% ROS window opened  (Ctrl+C in it lands the drone and stops everything)
 if /i not "%MODE%"=="hunt" goto commands
-start "Tello hunt - ENTER takes off, any key lands" wsl.exe bash -c "%ROS_ENV% && cd %WS% && ros2 run tello_driver tello_hunt --ros-args -p standby_z:=1.8 -p standby_x:=0.0 -p standby_y:=1.7 -p face_yaw_deg:=-120.0; echo; exec bash"
+start "Tello hunt - ENTER takes off, any key lands" wsl.exe bash -c "%ROS_ENV% && cd %WS% && ros2 run tello_driver tello_hunt --ros-args -p standby_z:=1.8 -p standby_x:=0.0 -p standby_y:=1.7 -p face_yaw_deg:=-120.0%HUNT_EXTRA%; echo; exec bash"
 echo.
 echo %B%  Ready.%N% The "Tello hunt" window waits for the drone (video + telemetry), then asks for ENTER:
 echo  press it %B%straight away%N% (the drone heats up on the ground). Any key in that window lands the drone.

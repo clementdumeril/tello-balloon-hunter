@@ -495,7 +495,7 @@ def run_offline_simulation(
     completed_impacts = 0
 
     # The offline example uses a fabricated approach path and velocity, not live drone telemetry.
-    drone_mass = 0.08
+    drone_mass = 0.09209   # kg, weighed Dec 5 (92.09 g)
     restitution = 0.5
     for k in range(n - 1):
         state = rk4_step(time[k], state, dt)
@@ -570,7 +570,7 @@ def run_ros_simulation():
             self.duration = float(self.declare_parameter("duration", T).value)
             self.anchor = np.asarray(self.declare_parameter("balloon_anchor", [0.0, 0.0, 0.0]).value, dtype=float)
             self.drone_radius = float(self.declare_parameter("drone_radius", 0.10).value)
-            self.drone_mass = float(self.declare_parameter("drone_effective_mass", 0.08).value)
+            self.drone_mass = float(self.declare_parameter("drone_effective_mass", 0.09209).value)
             self.restitution = float(self.declare_parameter("restitution", 0.5).value)
             if self.integration_dt <= 0 or self.duration <= 0 or self.drone_radius < 0:
                 raise ValueError("integration_dt/duration must be positive and drone_radius non-negative")

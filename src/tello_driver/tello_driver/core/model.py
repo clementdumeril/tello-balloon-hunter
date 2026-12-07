@@ -23,3 +23,4 @@ L_U = 0.35        # s, command -> motion (L_U + L_V + TAU_XY = 0.80 s, measured 
 K_Z, TAU_Z = 0.9, 0.45   # vertical: previous values (not re-identified yet)
 K_W = 1.0         # yaw rate
 K_MEAN = (K_X + K_Y) / 2
+MASS = 0.09209    # kg: the drone as it flies (weighed Dec 5: 92.09 g); the balloon impact model uses it

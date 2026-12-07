@@ -27,6 +27,8 @@ setup(
         "tello_patrol = tello_driver.missions.patrol:main",
         "tello_strike = tello_driver.missions.strike:main",
         "tello_hunt = tello_driver.missions.hunt:main",
+        # fake hanging balloon (tetherball tests with the fake drone)
+        "tello_fake_tether = tello_driver.sim.fake_tether:main",
         # identification of the model
         "tello_step_test = tello_driver.identification.step_test:main",
         "tello_step_fit = tello_driver.identification.step_fit:main",

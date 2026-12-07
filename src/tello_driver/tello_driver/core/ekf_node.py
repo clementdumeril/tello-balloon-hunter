@@ -25,7 +25,7 @@ from rclpy.node import Node
 from std_msgs.msg import String
 from tf2_ros import TransformBroadcaster
 
-from tello_driver.core.ekf_core import IB, IDX, IDY, IVX, IVY, IVZ, IX, IY, IYAW, IZ, DroneEKF
+from tello_driver.core.ekf_core import IB, IDX, IDY, IVX, IVY, IVZ, IX, IY, IYAW, IZ, DroneEKF, FloorSteps
 from tello_driver.core.steady import steady_timer
 
 
@@ -43,6 +43,7 @@ class EkfNode(Node):
                             tau_z=p("tau_z", M.TAU_Z).value, L_u=p("L_u", M.L_U).value, L_v=p("L_v", M.L_V).value,
                             accel_noise=p("accel_noise", 0.6).value, drift_noise=p("drift_noise", 0.01).value)
         self.child = p("child_frame", "base_link").value
+        self.floor = FloorSteps()   # distance sensor: steps of the floor (bed edge) are not height changes
         from tello_driver.core.home import HOME_FILE, load_home
         self.home = load_home(p("home_file", HOME_FILE).value)  # takeoff pad: the filter starts there
         self.home_used = False
@@ -97,8 +98,19 @@ class EkfNode(Node):
         self.was_flying = bool(st.get("flying"))
         self.ekf.predict(self.now())
         tof = st.get("tof")
-        if isinstance(tof, (int, float)) and 15 <= tof <= 400 and st.get("flying"):
-            self.ekf.update_height(tof / 100.0)
+        if isinstance(tof, (int, float)) and 15 <= tof <= 400 and st.get("flying") and self.ekf.initialised:
+            vgz = st.get("vgz")
+            vz = -vgz / 10.0 if isinstance(vgz, (int, float)) else float(self.ekf.s[IVZ])   # Tello: dm/s, down
+            n = self.floor.n_steps
+            h = self.floor(self.now(), tof / 100.0, vz, float(self.ekf.s[IZ]))
+            if self.floor.n_steps != n:
+                self.get_logger().info(f"floor step under the drone: the floor is now {self.floor.offset:+.2f} m "
+                                       f"(distance sensor {tof} cm), not taken as a height change")
+            self.ekf.update_height(h)
+            if isinstance(vgz, (int, float)) and isinstance(st.get("vgx"), (int, float)):
+                self.ekf.update_tello_velocity(st["vgx"], st["vgy"])   # only during video gaps (ekf_core)
+        elif not st.get("flying"):
+            self.floor.reset()
         if isinstance(st.get("yaw"), (int, float)):
             self.ekf.update_imu_yaw(-math.radians(st["yaw"]))  # Tello: clockwise-positive degrees
 

@@ -22,12 +22,14 @@ from pathlib import Path
 
 import numpy as np
 from aruco_localization.marker_map import load_marker_map
+from geometry_msgs.msg import TwistStamped
 
 from tello_driver.core.zone import clearance
 from tello_driver.missions.base import RATE, Abort, Mission, run, wrap
 from tello_driver.missions.trajectory import Quintic, check
 
 REPO = os.environ.get("TELLO_REPO", str(Path.home() / "tello_ws/src/tello-balloon-hunter"))
+KD_DEFAULT = 0.5   # braking gain, chosen in a closed-loop simulation over 5 drone responses (see track())
 
 
 class Strike(Mission):
@@ -48,8 +50,14 @@ class Strike(Mission):
         from tello_driver.core import model as M  # identified model (model.py); one K: the mean of forward and left
         self.K, self.tau, self.L_u = p("model_K", M.K_MEAN).value, p("model_tau", M.TAU_XY).value, p("model_L_u", M.L_U).value
         self.K_body = None  # (K forward, K left): per-axis feedforward (the hunt); None: one K (strike as tested)
-        self.ki = p("ki", 0.3).value  # integral: cancels the drift (the Tello's own hold does not work here)
+        self.ki = p("ki", 0.1).value  # integral: cancels the drift; 0.3 -> 0.1 on Dec 5 (with kd: robust in the loop simulation)
         self.integ = np.zeros(2)
+        # braking (D) on the EKF velocity: kd (v_d - v). Damps the hold oscillation (Dec 5: +-0.4 m every ~6 s when
+        # the drone answers stronger / slower than the model). The measured velocity, not a derivative of the error.
+        self.kd = p("kd", KD_DEFAULT).value
+        self.vel = None  # (monotonic t, vx, vy) from /ekf/velocity, map frame
+        self.create_subscription(TwistStamped, "/ekf/velocity",
+                                 lambda m: setattr(self, "vel", (time.monotonic(), m.twist.linear.x, m.twist.linear.y)), 10)
         self.strike_d, self.retreat_d = p("strike_distance", 0.9).value, p("retreat_distance", 1.6).value
         self.z_lim = self.band_z or (1.2, 2.1)
         # flight height: the middle of the band in band mode (0 = auto)
@@ -64,7 +72,8 @@ class Strike(Mission):
 
     # ---------------------------------------------------------------- tracking
     def track(self, traj, yaw_t, phase, settle=2.0, tol=0.12, stop=None):
-        """Follow the trajectory: feedforward from the model + P on the EKF position. The reference is frozen
+        """Follow the trajectory: feedforward from the model + PID on the EKF (P and I on the position, D = braking
+        on the EKF velocity). The reference is frozen
         while the pose is not trusted (markers lost), and the drone hovers. stop(): True ends it at once."""
         problem = check(traj, self.zone, clearance, self.z_lim)
         if problem:
@@ -103,6 +112,9 @@ class Strike(Mission):
                 fx, fy = fx / self.K, fy / self.K
             ux = fx + self.kp * ex + self.integ[0]
             uy = fy + self.kp * ey + self.integ[1]
+            if self.kd and self.vel is not None and now - self.vel[0] < 0.3:   # braking: damp the velocity error
+                ux += self.kd * (vd[0] - self.vel[1])
+                uy += self.kd * (vd[1] - self.vel[2])
             n = math.hypot(ux, uy)
             if n > 1.3 * self.v_max:
                 ux, uy = ux * 1.3 * self.v_max / n, uy * 1.3 * self.v_max / n

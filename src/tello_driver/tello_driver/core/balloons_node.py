@@ -190,11 +190,15 @@ class Balloons(Node):
         for c, (t, x, y, z, n) in self.last.items():
             age = now - t
             out[c] = {"x": x, "y": y, "z": z, "age": round(age, 2), "n": n, "stale": age > self.max_age}
+            # the individual detections of the window, oldest first, [age, x, y, z]: the tetherball needs the
+            # balloon's velocity, which the median above hides
+            out[c]["recent"] = [[round(now - e[0], 3), *(round(float(v), 3) for v in e[1:])] for e in self.hist[c]]
         return out
 
     def message(self):
-        """/balloons: the estimates per colour and the diameter the camera assumes."""
-        return {**self.estimate(), "diameter": self.diameter}
+        """/balloons: the estimates per colour, the diameter the camera assumes, and when it was sent (steady
+        clock, the same in every process of the machine: the ages are counted from it, not from its reception)."""
+        return {**self.estimate(), "diameter": self.diameter, "t_steady": round(time.monotonic(), 3)}
 
     def balloon_tfs(self, est):
         """ext_camera_optical -> balloon_<colour> (position in the camera frame: R^T (P - C)), for the balloons
