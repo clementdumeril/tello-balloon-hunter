@@ -53,6 +53,12 @@ Visualization Manager:
       Topic:
         Value: /balloons/markers
     - Class: rviz_default_plugins/MarkerArray
+      Name: Strike lane (hunt lane / lanetour)
+      Enabled: true
+      Topic:
+        Value: /hunt/lane
+        Durability Policy: Transient Local
+    - Class: rviz_default_plugins/MarkerArray
       Name: Drone (body + camera view)
       Enabled: true
       Topic:

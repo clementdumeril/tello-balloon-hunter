@@ -67,10 +67,11 @@ class FloorSteps:
 class DroneEKF:
     # defaults: identification flight of Nov 11 (tau 0.55 s, total delay 0.5 s = 0.30 command + 0.20 video).
     # tau 0.40 fitted the near-hover replays better but made the estimate run ~0.25 s AHEAD of the drone at speed.
-    def __init__(self, K_xy=1.15, tau_xy=0.55, K_z=0.9, tau_z=0.45, K_w=1.0, L_u=0.30, L_v=0.20,
+    def __init__(self, K_xy=1.15, tau_xy=0.55, K_z=0.9, tau_z=0.45, K_w=1.0, L_u=0.30, L_v=0.20, z_dead=0.0,
                  accel_noise=0.6, yaw_rate_noise=0.15, drift_noise=0.01, history_s=1.5, K_x=None, K_y=None):
         self.K_xy, self.tau_xy, self.K_z, self.tau_z, self.K_w = K_xy, tau_xy, K_z, tau_z, K_w
-        # per body axis gains (forward x and left y differ: 0.66 / 0.83, identification Nov 13); K_xy if not given
+        self.z_dead = z_dead
+        # per body axis gains (forward x and left y: model.py, re-identified Dec 7); K_xy if not given
         self.K_x = K_xy if K_x is None else K_x
         self.K_y = K_xy if K_y is None else K_y
         self.L_u, self.L_v = L_u, L_v #L_u = models the command delay, L_v = models the video + detection delay (total delay = 0.5 s) - NG
@@ -87,7 +88,11 @@ class DroneEKF:
         self.rejected = 0
         self.t_vps = -1e18     # last time the Tello's own velocity (optical flow) reported the motion
         self.n_vel = 0         # Tello velocity updates used (video gaps)
-        self.d_max = 0.10      # m/s, largest drift believed (position estimate can worsen if drift is larger than the cap) - NG
+        # m/s, largest drift believed. 0.10 -> 0.25 on Dec 7: the drone drifted 0.2 m/s at the hold point (camera
+        # poses), the capped filter could not learn it and the mission could not cancel it. d_typ: the usual drift
+        # spread, for the uncertainty once the drift is forgotten (without markers)
+        self.d_max = 0.25
+        self.d_typ = 0.10
         self.t_pose = -1e18    # time of the last accepted marker pose
 
     # ------------------------------------------------------------------ model
@@ -118,7 +123,8 @@ class DroneEKF:
         cx = c * bx - sn * by
         cy = sn * bx + c * by
         #commands in vertical plane - NG
-        cz = self.K_z * u[2]
+        uz = math.copysign(max(0.0, abs(u[2]) - self.z_dead), u[2])   # the Tello ignores |u| < z_dead (model.py)
+        cz = self.K_z * uz
         #change in vel to gradually meet the commanded velocity (first-order lag). - NG
         a_xy, a_z = dt / self.tau_xy, dt / self.tau_z
         s2 = s.copy()
@@ -168,7 +174,7 @@ class DroneEKF:
                 # forgetting the drift = not knowing it: its variance goes back to the real drift spread, so the
                 # position uncertainty keeps up with the real error (it was > 3 sigma: guards trusted it too long)
                 for i in (IDX, IDY):
-                    self.P[i, i] += (self.d_max ** 2 - self.P[i, i]) * dt / 2.0
+                    self.P[i, i] += (self.d_typ ** 2 - self.P[i, i]) * dt / 2.0
             self.t += dt
             self.hist.append((self.t, self.s.copy(), self.P.copy()))
         while self.hist and self.hist[0][0] < t - self.history_s:
@@ -274,13 +280,23 @@ class DroneEKF:
         s1, P1, d2 = self._update(s0.copy(), P0.copy(), pose, s0[[IX, IY, IZ, IYAW]], H, R, angle_rows=(3,))
         if d2 > gate:
             self.rejected += 1
-            if self.rejected < 8:
+            # rejected poses that agree with each other: the drone really is there (Dec 7 14:20: a balloon hit
+            # spun and pushed it, 8 poses 0.5 m away were rejected for 0.5 s while it flew out of the zone)
+            self.rej_buf = [r for r in getattr(self, "rej_buf", []) if t_recv - r[0] < 0.5] + [(t_recv, pose)]
+            R4 = np.array([r[1] for r in self.rej_buf[-4:]])
+            agree = (len(R4) == 4 and np.ptp(R4[:, :2], axis=0).max() < 0.15
+                     and max(abs(wrap(a - R4[-1, 3])) for a in R4[:, 3]) < math.radians(10))
+            if self.rejected < 8 and not agree:
                 return False
             # many rejections in a row: the filter is lost (long dead reckoning), restart from the markers
             self.initialised = False
             self.rejected = 0
+            self.rej_buf = []
+            if agree:   # restart at once from these consistent poses (the start rule wants 3 of them)
+                self.init_buf = [(r[0], r[1]) for r in [(t_recv - 0.02 * k, R4[-1 - k]) for k in (2, 1)]]
             return self.update_pose(t_recv, pose, sigma_p, sigma_yaw)
         self.rejected = 0
+        self.rej_buf = []
         self.t_pose = t_recv
         # re-propagate from the image time to now with the stored commands
         # (the distance-sensor and IMU updates of that window are applied again in their order: without this, every

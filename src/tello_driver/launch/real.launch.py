@@ -56,7 +56,7 @@ def setup(context):
         Node(package="tello_driver", executable="tello_ekf", output="screen"),
         Node(package="aruco_localization", executable="aruco_localizer", output="screen",
              parameters=[{"markers_file": lc("markers"), "child_frame": "base_link_aruco",
-                          "debug_every_n": 3, "debug_scale": 0.5}]),
+                          "debug_every_n": 1, "debug_scale": 0.5}]),   # every frame: the session video at ~15 fps
     ]
     if lc("record") == "true":
         nodes.append(Node(package="tello_driver", executable="session_recorder", output="screen"))

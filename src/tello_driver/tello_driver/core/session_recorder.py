@@ -1,7 +1,7 @@
 """Record what happened during a real-drone session, to analyse it afterwards (no description needed).
 
 Writes ~/tello_ws/sessions/<time>/:
-  frames/<t>.jpg    the annotated camera image (/aruco/debug_image), at most 5 per second
+  frames/<t>.jpg    the annotated camera image (/aruco/debug_image), every one (~15 per second in flight)
   logitech/<t>.jpg  the Logitech image with its detections (/balloons/image), at most 5 per second
   balloons.csv      the balloons (/balloons), 5 Hz
   markers.yaml, ext_camera.yaml   the calibration files of this flight
@@ -84,9 +84,9 @@ class SessionRecorder(Node):
         self.n_saved += self.save_image(m, "frames")
 
     def save_image(self, m, folder):
-        """One image every 0.18 s at most (5 Hz), as JPEG: ~1 ms each."""
+        """As JPEG (~1 ms each): every drone image (up to 33 Hz), the Logitech at 5 Hz at most."""
         now = time.time()
-        if now - self.last_save[folder] < 0.18:
+        if now - self.last_save[folder] < (0.03 if folder == "frames" else 0.18):
             return False
         self.last_save[folder] = now
         img = np.frombuffer(m.data, np.uint8).reshape(m.height, m.width, -1)

@@ -203,7 +203,7 @@ class CommandFilter:
                 self.hold_i[0] = self.hold_i[1] = 0.0
             tx, ty, tyaw = self.hold_target
             # velocity the drone should take (world), then the command per BODY axis: the forward and left gains
-            # differ (0.66 / 0.83, model.py), so the model is inverted after the rotation into the body frame
+            # differ (model.py), so the model is inverted after the rotation into the body frame
             wx = self.hold_axis(0, tx, x, vx, dx, 1.0, self.hold_kp, dt)
             wy = self.hold_axis(1, ty, y, vy, dy, 1.0, self.hold_kp, dt)
             c, s = math.cos(self.pose_yaw), math.sin(self.pose_yaw)

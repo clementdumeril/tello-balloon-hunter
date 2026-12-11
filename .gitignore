@@ -41,3 +41,9 @@ models/
 # local backups of the marker map (tools/fix scripts) and the built book
 config/markers.yaml.bak*
 docs/book/main.pdf
+
+# Explanation documents (kept locally, not published)
+docs/book/
+docs/diagrams/
+docs/img/
+docs/*.md

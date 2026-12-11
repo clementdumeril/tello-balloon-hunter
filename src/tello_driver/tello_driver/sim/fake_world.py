@@ -19,6 +19,7 @@ YAW_GAIN = math.radians(18) / 30  # rad/s per rc point
 from tello_driver.core import model as M  # noqa: E402
 
 TAU = M.TAU_XY                    # s, velocity response time constant
+TAU_YAW = 0.2                     # s, yaw rate response (Dec 7 14:52: a 59 deg turn stops with no overshoot)
 K_X, K_Y = M.K_X, M.K_Y           # real speed / commanded speed, forward and left
 DELAY = M.L_U                     # s, command -> motion delay (radio + flight controller)
 VIDEO_DELAY = M.L_V               # s, image taken -> image received
@@ -89,8 +90,13 @@ class FakeWorld:
         rc = self.rc_queue[0][1] if self.rc_queue[0][0] <= now - DELAY else (0, 0, 0, 0)
         lr, fb, ud, yw = rc if self.flying else (0, 0, 0, 0)
         v_target = np.array([fb * K_X, -lr * K_Y, ud], float) * LIN_GAIN
+        kz = os.environ.get("FAKE_KZ")  # tests: "K,dead_rc": like the real Tello (model.py), vz = K (|u| - dead) sign(u)
+        if kz:   # with u = ud / 100; e.g. FAKE_KZ=0.5,12
+            g, dead = (float(v) for v in kz.split(","))
+            v_target[2] = math.copysign(max(0.0, abs(ud) - dead) / 100.0 * g, ud)
         a = min(1.0, dt / TAU)
-        self.v += (v_target - self.v) * a
+        self.v[:2] += (v_target[:2] - self.v[:2]) * a
+        self.v[2] += (v_target[2] - self.v[2]) * min(1.0, dt / M.TAU_Z)   # vertical: its own lag (model.py)
         if self.z_target is not None:
             # takeoff / 'up' / land: the Tello's own position loop, it stops on the target (no lag, no overshoot)
             dz = self.z_target - self.p[2]
@@ -98,7 +104,7 @@ class FakeWorld:
             if abs(dz) < 0.02:
                 self.z_target = None
                 self.v[2] = 0.0
-        self.yaw_rate += (-yw * YAW_GAIN - self.yaw_rate) * a
+        self.yaw_rate += (-yw * YAW_GAIN - self.yaw_rate) * min(1.0, dt / TAU_YAW)
         c, s = math.cos(self.yaw), math.sin(self.yaw)
         self.p += np.array([c * self.v[0] - s * self.v[1], s * self.v[0] + c * self.v[1], self.v[2]]) * dt
         drift = os.environ.get("FAKE_DRIFT")  # tests: "vx,vy" m/s in the map, like the real Tello without its VPS

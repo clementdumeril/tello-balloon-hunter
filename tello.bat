@@ -3,6 +3,9 @@ rem Tello Balloon Hunter launcher (double-click, or from PowerShell in the repo 
 rem   tello.bat          real drone: (room map), ROS (driver, localizer, EKF, RViz), a window for the commands
 rem   tello.bat hunt     the balloon hunt: (room map), Logitech calibration, balloon detection, ROS, tello_hunt
 rem   tello.bat tether   the same, tetherball: the red balloon hangs on a string, the drone hits it again and again
+rem   tello.bat lane     tetherball from a lane of 4 points, facing the 49 / 23 corner, hitting it with its back
+rem   tello.bat duo      tetherball between 2 points (P1 and the hover point), straight from one to the other
+rem   tello.bat lanetour the lane alone, no balloon: flies P1..P4 and back, says how many markers it sees there
 rem   tello.bat hang     the hunt on the hanging balloon, no balloon model, attacks it again and again
 rem   tello.bat throw    throw the balloon: the drone chases it
 rem   tello.bat mock     fake drone, no Wi-Fi, no camera
@@ -20,7 +23,7 @@ rem ---------------------------------------------------------------- settings
 set "TELLO_SSID=TELLO-5F897A"
 set "TELLO_IF=Wi-Fi 2"
 rem the balloon diameter in metres (the red and the blue balloon must have this size)
-set "BALLOON_D=0.3"
+set "BALLOON_D=0.28"
 rem the Logitech camera index (python tools\ext_camera.py list)
 set "CAM=0"
 rem room map: the frame is fixed by marker 49, its centre 1.95 m above the floor, printed side 0.1889 m
@@ -43,6 +46,17 @@ rem tello.bat tether = the hunt in tetherball mode (the red balloon hangs on a s
 set "HUNT_EXTRA="
 if /i "%MODE%"=="tether" set "HUNT_EXTRA= -p tether:=true"
 if /i "%MODE%"=="tether" set "MODE=hunt"
+rem tello.bat lane = tetherball on a lane: faces the 49 / 23 wall corner, backs into the balloon from P1..P4
+rem (balloon hanging at x +0.62, y +1.92 m, centre ~1.82 m: logs\strike_lane_3d.html)
+if /i "%MODE%"=="lane" set "HUNT_EXTRA= -p tether:=true -p tether_lane:=true -p face_yaw_deg:=-135.0"
+if /i "%MODE%"=="lane" set "MODE=hunt"
+rem tello.bat duo = the lane cut to 2 points: P1 (-0.22, +1.92) and the hover point (-0.13, +1.41), one strike from
+rem each in turn (balloon hanging at x +0.47, y +2.01 m, centre ~1.69 m: logs\strike_point_3d.html)
+if /i "%MODE%"=="duo" set "HUNT_EXTRA= -p tether:=true -p tether_lane:=true -p face_yaw_deg:=-135.0 -p lane:='[-0.22,1.92,-0.13,1.41]'"
+if /i "%MODE%"=="duo" set "MODE=hunt"
+rem tello.bat lanetour = no balloon: the drone only flies the lane P1..P4 and back, reports the markers it sees
+if /i "%MODE%"=="lanetour" set "HUNT_EXTRA= -p lane_tour:=true -p face_yaw_deg:=-135.0"
+if /i "%MODE%"=="lanetour" set "MODE=hunt"
 rem tello.bat hang = the hunt (no balloon model) on the hanging balloon: stops at its centre, attacks it again
 if /i "%MODE%"=="hang" set "HUNT_EXTRA= -p reattack:=true -p through:=0.0"
 if /i "%MODE%"=="hang" set "MODE=hunt"
@@ -114,7 +128,8 @@ if /i not "%MODE%"=="hunt" goto tello_cal
 
 rem ---------------------------------------------------------------- 2. Logitech: where is it in the room?
 set /a S+=1
-echo %GO% [%S%/%STEPS%] Logitech camera: calibration on the wall markers  (nothing in front of the camera)
+rem K and distortion are FIXED (checkerboard, config\ext_camera_intrinsics.json): only the camera pose is solved
+echo %GO% [%S%/%STEPS%] Logitech camera: placing it in the room from the wall markers  (K fixed: checkerboard; nothing in front of the camera)
 :logitech_again
 python tools\ext_camera.py locate --cam %CAM%
 if not errorlevel 1 goto logitech_ok
@@ -124,7 +139,7 @@ if errorlevel 3 exit /b 1
 if errorlevel 2 goto logitech_kept
 goto logitech_again
 :logitech_ok
-echo %OK% Logitech calibrated   (check image: logs\ext_camera_locate.jpg, green squares on the markers)
+echo %OK% Logitech placed in the room   (check image: logs\ext_camera_locate.jpg, green squares on the markers)
 goto tello_cal
 :logitech_kept
 echo %OK% Logitech: previous calibration kept
@@ -181,7 +196,7 @@ echo %GO% [%S%/%STEPS%] ROS: driver, localizer, EKF, balloons  %LAUNCH_ARGS%
 start "Tello ROS - Ctrl+C here lands and stops everything" wsl.exe bash -c "%ROS_ENV% && ros2 launch tello_driver real.launch.py %LAUNCH_ARGS%; echo; read -p 'ROS stopped. Press ENTER to close.'"
 echo %OK% ROS window opened  (Ctrl+C in it lands the drone and stops everything)
 if /i not "%MODE%"=="hunt" goto commands
-start "Tello hunt - ENTER takes off, any key lands" wsl.exe bash -c "%ROS_ENV% && cd %WS% && ros2 run tello_driver tello_hunt --ros-args -p standby_z:=1.8 -p standby_x:=0.0 -p standby_y:=1.7 -p face_yaw_deg:=-120.0%HUNT_EXTRA%; echo; exec bash"
+start "Tello hunt - ENTER takes off, any key lands" wsl.exe bash -c "%ROS_ENV% && cd %WS% && while true; do ros2 run tello_driver tello_hunt --ros-args -p standby_z:=1.8 -p standby_x:=0.0 -p standby_y:=1.3 -p face_yaw_deg:=-120.0%HUNT_EXTRA%; echo; read -p 'Hunt ended. Put the drone back on the pad, then ENTER = new hunt with the same settings (Ctrl+C = close): '; done; exec bash"
 echo.
 echo %B%  Ready.%N% The "Tello hunt" window waits for the drone (video + telemetry), then asks for ENTER:
 echo  press it %B%straight away%N% (the drone heats up on the ground). Any key in that window lands the drone.
@@ -229,6 +244,32 @@ set "WIFI_KO=1"
 exit /b 1
 :wifi_ok
 echo %OK% connected to %TELLO_SSID%
+rem Dec 8: after the drone was switched off and on, Windows still showed the dongle "connected" with its old address,
+rem but the drone did not answer at all (the driver: "No answer from the Tello", 3 times that afternoon). So the
+rem drone must answer a ping (ICMP: not a client, the driver stays its first one); if not, a fresh connection.
+set "WIFI_RESET="
+set /a ptries=0
+set /a plim=3
+:wifi_ping
+ping -n 1 -w 1000 192.168.10.1 | findstr /C:"TTL=" >nul && goto wifi_answers
+set /a ptries+=1
+if !ptries! lss !plim! goto wifi_ping
+if defined WIFI_RESET goto wifi_dead
+set "WIFI_RESET=1"
+echo %GO% the drone does not answer on its Wi-Fi (an old connection, from before it was switched off): reconnecting
+netsh wlan disconnect interface="%TELLO_IF%" >nul 2>&1
+ping -n 4 127.0.0.1 >nul
+netsh wlan connect name="%TELLO_SSID%" interface="%TELLO_IF%" >nul 2>&1
+set /a ptries=0
+set /a plim=20
+goto wifi_ping
+:wifi_dead
+echo %KO% connected to %TELLO_SSID%, but the drone does not answer
+echo          switch the drone off and on, wait for the LED blinking yellow, then press a key (it tries again)
+pause >nul
+goto wifi
+:wifi_answers
+echo %OK% the drone answers on its Wi-Fi
 if defined WIFI_KEEP exit /b 0
 set "WIFI_KEEP=1"
 start "Tello Wi-Fi - reconnects the drone" /min cmd /c tools\wifi_keep.bat "%TELLO_SSID%" "%TELLO_IF%"

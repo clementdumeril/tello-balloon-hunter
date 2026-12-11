@@ -43,7 +43,7 @@ class Balloons(Node):
         super().__init__("tello_balloons")
         p = self.declare_parameter
         self.port = int(p("port", 9870).value)
-        self.window = p("window", 0.5).value     # s of detections averaged (median): noise vs lag
+        self.window = p("window", 0.3).value     # s of detections averaged (median): noise vs lag (0.5 until Dec 7)
         self.max_age = p("max_age", 1.0).value   # s without detection: "stale" (kept, drawn pale)
         self.diameter = p("diameter", 0.20).value   # replaced by the one ext_camera.py sends
         self.gate = p("gate", 0.5).value           # m: a detection this far from the tracked balloon is another object

@@ -39,7 +39,7 @@ class EkfNode(Node):
         p = self.declare_parameter
         from tello_driver.core import model as M  # the identified model (model.py)
         self.ekf = DroneEKF(K_xy=M.K_MEAN, K_x=p("K_x", M.K_X).value, K_y=p("K_y", M.K_Y).value,
-                            tau_xy=p("tau_xy", M.TAU_XY).value, K_z=p("K_z", M.K_Z).value, K_w=M.K_W,
+                            tau_xy=p("tau_xy", M.TAU_XY).value, K_z=p("K_z", M.K_Z).value, z_dead=M.Z_DEAD, K_w=M.K_W,
                             tau_z=p("tau_z", M.TAU_Z).value, L_u=p("L_u", M.L_U).value, L_v=p("L_v", M.L_V).value,
                             accel_noise=p("accel_noise", 0.6).value, drift_noise=p("drift_noise", 0.01).value)
         self.child = p("child_frame", "base_link").value

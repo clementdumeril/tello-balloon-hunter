@@ -92,3 +92,99 @@ def fit_motion(samples, t_now, window=0.8):
     A = np.column_stack([np.ones_like(t), t, t * t])
     coef, *_ = np.linalg.lstsq(A, s[:, 1:], rcond=None)
     return coef[0], coef[1]
+
+
+# ---------------------------------------------------------------- the real balloon, fitted to its detections
+# Dec 7, 18:21 (30 cm air balloon, string 1.74 m): it swung back and forth in 4.1 s, not the 2.6 s of a pendulum of
+# that length: an air balloon weighs little more than the air it displaces (the rubber only, ~10 g) but has to move
+# that air too (its own air + the air around it), so gravity acts on it as ~4 m/s^2, not 9.81. And it is damped hard:
+# each half swing ~0.8 of the previous one. Its height still follows the string's geometry (+6 cm at 45 cm out, as
+# for L = 1.74 m). The external camera gives ~4.5 detections a second, 1 cm of noise.
+G_AIR_BALLOON = 4.1     # m/s^2: effective gravity of an air-filled balloon on a string (measured Dec 7)
+DAMPING = 0.12          # 1/s: the swing decays as exp(-DAMPING t) (measured Dec 7)
+
+
+def swing_period(L, g=G_AIR_BALLOON):
+    return 2 * np.pi * np.sqrt(L / g)
+
+
+class SwingFit:
+    """The balloon's swing around the point below the anchor, fitted to its last detections: a damped oscillation
+    on each horizontal axis, x(t) = cx + exp(-k t) (a cos(w t) + b sin(w t)), t counted from t_now, the period and
+    the damping known (learnt from the swing itself: learn_period), the centre known (the balloon at rest). Linear
+    in (a, b): 4 unknowns from ~10 detections of the last 0.6 period, well conditioned even at 4.5 detections a
+    second (the parabola of fit_motion needed 6 detections in 0.8 s: never with the real camera). Its height: the
+    string's geometry. fit() is None if not seen enough, else the reason it does not fit (or "")."""
+
+    def __init__(self, anchor, L, period, damping=DAMPING):
+        self.anchor, self.L, self.T, self.k = np.asarray(anchor, float), float(L), float(period), float(damping)
+        self.w = 2 * np.pi / self.T
+        self.t0, self.coef, self.n, self.rms = None, None, 0, 9.0
+
+    def basis(self, t):
+        t = np.asarray(t, float)
+        e = np.exp(-self.k * t)
+        return np.column_stack([e * np.cos(self.w * t), e * np.sin(self.w * t)])
+
+    def fit(self, samples, t_now, span=0.6, min_n=5, max_age=0.5):
+        """Fit to the detections [(t, x, y, z)] of the last `span` periods. False if fewer than min_n of them over
+        at least 0.3 period, or the last one older than max_age s."""
+        W = span * self.T
+        s = np.array([e for e in samples if t_now - W < e[0] <= t_now + 0.05], float).reshape(-1, 4)
+        if len(s) < min_n or s[-1, 0] - s[0, 0] < 0.3 * self.T or t_now - s[-1, 0] > max_age:
+            return False
+        t = s[:, 0] - t_now
+        d = s[:, 1:3] - self.anchor[:2]
+        A = self.basis(t)
+        keep = np.ones(len(s), bool)
+        for _ in range(2):   # once more without the outliers (a detection elsewhere, a jump)
+            coef, *_ = np.linalg.lstsq(A[keep], d[keep], rcond=None)
+            res = np.linalg.norm(A @ coef - d, axis=1)
+            new = res < max(0.06, 3.0 * float(np.median(res)))
+            if new.sum() < min_n or (new == keep).all():
+                break
+            keep = new
+        self.t0, self.coef, self.n = t_now, coef, int(keep.sum())
+        self.rms = float(np.sqrt(np.mean(res[keep] ** 2)))
+        return True
+
+    def offset(self, tau):
+        """Horizontal offset from the rest point tau s after t_now."""
+        return (self.basis([tau]) @ self.coef)[0]
+
+    def at(self, tau):
+        """Balloon centre (map) tau s after t_now."""
+        dx, dy = self.offset(tau)
+        r2 = min(dx * dx + dy * dy, 0.8 * self.L ** 2)
+        return np.array([self.anchor[0] + dx, self.anchor[1] + dy, self.anchor[2] - np.sqrt(self.L ** 2 - r2)])
+
+    def velocity(self, tau=0.0, h=0.02):
+        return (self.at(tau + h) - self.at(tau - h)) / (2 * h)
+
+    def amplitude(self):
+        """How far it swings out now (the largest offset of the current ellipse)."""
+        th = np.linspace(0, 2 * np.pi, 36, endpoint=False)
+        E = np.column_stack([np.cos(th), np.sin(th)]) @ self.coef
+        return float(np.max(np.linalg.norm(E, axis=1)))
+
+
+def learn_period(samples, t_now, anchor_xy, T_range=(2.0, 6.0), window=8.0, min_swing=0.15):
+    """The period and damping of the swing from the last `window` s of detections, if it swings enough (> min_swing
+    peak to peak) and was seen all along: (T, k, rms) of the best damped oscillation (centre free), else None."""
+    s = np.array([e for e in samples if t_now - e[0] < window], float).reshape(-1, 4)
+    if len(s) < 20 or s[-1, 0] - s[0, 0] < 0.8 * window or np.ptp(s[:, 1:3], axis=0).max() < min_swing:
+        return None
+    if np.max(np.diff(s[:, 0])) > 1.0:   # a hole in the detections
+        return None
+    t = s[:, 0] - t_now
+    best = None
+    for T in np.arange(T_range[0], T_range[1] + 1e-9, 0.05):
+        w = 2 * np.pi / T
+        for k in (0.0, 0.06, 0.12, 0.2, 0.3):
+            e = np.exp(-k * t)
+            A = np.column_stack([np.ones_like(t), e * np.cos(w * t), e * np.sin(w * t)])
+            coef, *_ = np.linalg.lstsq(A, s[:, 1:3], rcond=None)
+            r = float(np.sqrt(np.mean(np.sum((A @ coef - s[:, 1:3]) ** 2, axis=1))))
+            if best is None or r < best[2]:
+                best = (float(T), k, r)
+    return best

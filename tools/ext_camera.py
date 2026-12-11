@@ -3,7 +3,7 @@
 
 Runs on Windows (the USB camera is a Windows device; WSL has no /dev/video):
     python tools/ext_camera.py list                       which camera index is which
-    python tools/ext_camera.py locate --cam 1             intrinsics AND pose in `map` from the wall markers
+    python tools/ext_camera.py locate --cam 1             pose in `map` from the wall markers (K fixed: checkerboard)
     python tools/ext_camera.py detect --cam 1             balloons in `map` -> UDP -> WSL (tello_balloons node)
     python tools/ext_camera.py detect --cam 1 --record    same + raw video in logs/balloons/ (offline tuning)
     python tools/ext_camera.py detect --source logs/balloons/rec_<time>.mp4    replay a recording (or an image)
@@ -13,6 +13,8 @@ locate: no checkerboard and no tape measure. The camera sees markers on several 
 to solve the focal length, the image centre, the radial distortion AND the camera pose in one least-squares
 problem (cv2.calibrateCamera with an initial guess). Markers that disagree (moved since the mapping) are
 dropped one by one. Result: config/ext_camera.yaml.
+Since Dec 7 the intrinsics come from a checkerboard calibration (config/ext_camera_intrinsics.json, 0.16 px, vs
+~1.1 px from the markers) and locate solves only the pose (solvePnP); --intrinsics "" restores the full solve.
 
 detect: a balloon is a ray from the camera through its image centre; its distance comes from its apparent size
 (d = f D / width_px, D = balloon diameter, measured once). Detection: YOLO-World (open vocabulary, no training)
@@ -119,6 +121,33 @@ def solve(seen, markers, size, drop_max=4):
                 err={i: float(e) for i, e in zip(ids, err)})
 
 
+def solve_pose(seen, markers, K, D, drop_max=4):
+    """Pose only, the intrinsics FIXED (checkerboard calibration): solvePnP on the marker corners, dropping the
+    worst marker while it is an outlier. One wall is enough (the focal length is not solved any more)."""
+    ids = [i for i in seen if i in markers]
+    for k in range(drop_max + 1):
+        if len(ids) < 2:
+            raise SystemExit(f"only {len(ids)} known markers in view: need 2+")
+        obj = np.vstack([markers[i].corners_map() for i in ids]).astype(np.float64)
+        img = np.vstack([seen[i] for i in ids]).astype(np.float64)
+        ok, rv, tv = cv2.solvePnP(obj, img, K, D, flags=cv2.SOLVEPNP_ITERATIVE)
+        if not ok:
+            raise SystemExit("solvePnP failed")
+        proj, _ = cv2.projectPoints(obj, rv, tv, K, D)
+        e = np.linalg.norm(proj.reshape(-1, 2) - img, axis=1)
+        err = e.reshape(-1, 4).mean(axis=1)
+        worst = int(np.argmax(err))
+        if err[worst] < max(3.0, 3 * np.median(err)) or k == drop_max:
+            break
+        print(f"  marker {ids[worst]}: {err[worst]:.1f} px off (moved?): dropped")
+        ids.pop(worst)
+    normals = {tuple(np.round(markers[i].R[:, 2])) for i in ids}
+    R, _ = cv2.Rodrigues(rv)
+    C = (-R.T @ tv).ravel()
+    return dict(K=K, D=D.ravel(), R=R, C=C, rms=float(np.sqrt(np.mean(e ** 2))), ids=ids, walls=len(normals),
+                err={i: float(x) for i, x in zip(ids, err)})
+
+
 def cmd_locate(a):
     _, markers = load_marker_map(REPO / "config" / "markers.yaml")
     dict_name = yaml.safe_load(open(REPO / "config" / "markers.yaml"))["dictionary"]
@@ -127,15 +156,24 @@ def cmd_locate(a):
     cap.release()
     h, w = img.shape[:2]
     print(f"{len(seen)} markers in view: {sorted(seen)}")
-    s = solve(seen, markers, (w, h))
+    intr = Path(a.intrinsics) if a.intrinsics else None
+    fixed = None
+    if intr is not None and intr.exists():
+        c = json.loads(intr.read_text())
+        if list(c["image_size"]) == [w, h]:
+            fixed = (np.array(c["K"], np.float64), np.array(c["dist"], np.float64))
+            print(f"intrinsics FIXED from {intr.name} (checkerboard, RMS {c['rms_px']:.2f} px): only the pose is solved")
+        else:
+            print(f"{intr.name} is for {c['image_size']}, the camera gives {w}x{h}: intrinsics solved from the markers")
+    s = solve_pose(seen, markers, *fixed) if fixed else solve(seen, markers, (w, h))
     fov = math.degrees(2 * math.atan(w / 2 / s['K'][0, 0]))
     look = s["R"].T @ np.array([0, 0, 1.0])  # optical axis in map
     print(f"RMS {s['rms']:.2f} px over {len(s['ids'])} markers on {s['walls']} walls; f = {s['K'][0, 0]:.0f} px "
           f"(HFOV {fov:.0f} deg), k1 {s['D'][0]:+.3f}")
     print(f"camera at ({s['C'][0]:+.2f}, {s['C'][1]:+.2f}, {s['C'][2]:.2f}) m, looking "
           f"{math.degrees(math.atan2(look[1], look[0])):+.0f} deg, pitch {math.degrees(math.asin(look[2])):+.0f} deg")
-    if s["walls"] < 2 or s["rms"] > a.max_rms:
-        why = "markers on one wall only (focal length undetermined)" if s["walls"] < 2 else f"RMS above {a.max_rms} px"
+    if (s["walls"] < 2 and not fixed) or s["rms"] > a.max_rms:
+        why = "markers on one wall only (focal length undetermined)" if s["rms"] <= a.max_rms else f"RMS above {a.max_rms} px"
         print(f"NOT SAVED: {why}. Turn the camera so it sees markers on 2 walls; {CALIB_OUT.name} is unchanged.")
         raise SystemExit(1)
     out = {"image_size": [w, h], "K": s["K"].round(3).tolist(), "D": s["D"].round(5).tolist(),
@@ -144,7 +182,7 @@ def cmd_locate(a):
            "stamp": time.strftime("%Y-%m-%d %H:%M")}
     CALIB_OUT.write_text("# external camera, solved by tools/ext_camera.py locate (do not edit by hand)\n"
                          + yaml.safe_dump(out, sort_keys=False))
-    print(f"saved {CALIB_OUT}")
+    print(f"saved {CALIB_OUT}" + (" (K from the checkerboard, pose from the markers)" if fixed else ""))
     if not a.no_show:
         proj = {i: cv2.projectPoints(markers[i].corners_map(), cv2.Rodrigues(s['R'])[0],
                                      -s['R'] @ s['C'], s['K'], s['D'])[0].reshape(4, 2) for i in s['ids']}
@@ -349,6 +387,8 @@ def main():
     p.add_argument("--frames", type=int, default=30)
     p.add_argument("--max-rms", type=float, default=3.0, help="worse than this (px): not saved, exit code 1")
     p.add_argument("--no-show", action="store_true")
+    p.add_argument("--intrinsics", default=str(REPO / "config" / "ext_camera_intrinsics.json"),
+                   help="fixed K + distortion (checkerboard); empty string: solve them from the markers as before")
     p = sub.add_parser("detect")
     p.add_argument("--cam", type=int, default=1)
     p.add_argument("--method", choices=["colour", "yolo", "compare"], default="compare")
