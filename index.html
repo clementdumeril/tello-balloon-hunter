@@ -3,17 +3,13 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Tello Balloon Hunter</title>
-<meta name="description" content="A DJI Tello that localizes itself on wall markers with its own delay-compensated EKF, identified dynamics and a fixed external camera, then dashes through red balloons. EECS C106A/206A Fall 2026 final project.">
+<title>Bumplebee: playing tetherball with a DJI Tello</title>
+<meta name="description" content="A DJI Tello plays tetherball: it localizes itself on wall markers with its own delay-compensated EKF, predicts a swinging balloon seen by a fixed camera and hits it again and again. EECS C106A/206A Fall 2026 final project, team 27.">
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/aaaakshat/cm-web-fonts@latest/font/Serif/cmun-serif.css">
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/aaaakshat/cm-web-fonts@latest/font/Typewriter/cmun-typewriter.css">
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.16.9/katex.min.css">
 <style>
-/* VOICE   research project page, typeset like the paper it accompanies: short, exact, every number from the logs
-   PICTURE the unedited replay of the Dec 4 flight first; below it only real outputs: Graphviz graphs of the code
-           book, matplotlib figures regenerated from the flight logs, simulations that run the flight code itself
-   TYPE    Computer Modern Serif (figures use cmr10, the same face), Computer Modern Typewriter for code names
-   LAYOUT  compact: one 1120px column, text beside its figure, tabs instead of stacked plots */
+/* research project page, typeset like the paper it accompanies; every number comes from the flight logs */
 :root{color-scheme:light dark;
 --bg:light-dark(#ffffff,#0b0c0e);--ink:light-dark(#0e0f11,#ececee);--mute:light-dark(#62666e,#9a9ea7);
 --line:light-dark(#e9e9ec,#222429);--panel:light-dark(#f5f5f7,#141518);
@@ -118,48 +114,116 @@ footer{border-top:1px solid var(--line);color:var(--mute);font-size:14.5px}
 footer .in{max-width:1120px;margin:0 auto;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr));gap:24px}
 footer b{color:var(--ink);font-weight:600}
 footer p{margin:0 0 6px}
+.gallery.g2{grid-template-columns:repeat(auto-fit,minmax(min(100%,420px),1fr))}
+.gallery.g3{grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr))}
+.gallery img{width:100%;height:auto;border-radius:12px;aspect-ratio:3/2;object-fit:cover}
+.views{padding-top:clamp(18px,2vw,28px)}
+ol.steps{padding-left:22px;margin:0 0 14px}
+ol.steps li{margin-bottom:6px;max-width:72ch}
 @media(max-width:600px){body{font-size:16.5px}table{font-size:13.5px}th,td{padding:6px 4px}}
 </style>
 </head>
 <body>
 
 <nav class="rail" aria-label="Sections">
-<a class="mark" href="#top">Tello Balloon Hunter</a>
+<a class="mark" href="#top">Bumplebee</a>
 <ol>
+<li><a href="#overview">Overview</a></li>
 <li><a href="#system">System</a></li>
+<li><a href="#vision">Balloon</a></li>
 <li><a href="#identification">Identification</a></li>
 <li><a href="#ekf">EKF</a></li>
+<li><a href="#control">Control</a></li>
+<li><a href="#results">Results</a></li>
 <li><a href="#latency">Latency</a></li>
-<li><a href="#balloons">Balloons</a></li>
-<li><a href="#hunt">Hunt</a></li>
 <li><a href="#simulation">Simulation</a></li>
-<li><a href="#limits">Limits</a></li>
+<li><a href="#limits">Challenges</a></li>
+<li><a href="#run">Run it</a></li>
 </ol>
-<p class="ext"><a href="https://github.com/clementdumeril/tello-balloon-hunter">Code</a><a href="https://github.com/clementdumeril/tello-balloon-hunter/tree/main/docs/book">Code book</a></p>
+<p class="ext"><a href="https://github.com/clementdumeril/tello-balloon-hunter">Code</a></p>
 </nav>
 
 <header id="top" class="band">
-<p class="venue">EECS C106A / 206A Final Project · Fall 2026</p>
-<h1>Tello Balloon Hunter</h1>
-<p class="sub">Marker localization with a delay-compensated EKF<br>and balloon interception on a DJI Tello</p>
-<p class="authors">Clement Dumeril<span>·</span>Miles Young<span>·</span>Nix Gandham<span>·</span>Samina Farhin</p>
+<p class="venue">EECS C106A / 206A Final Project · Fall 2026 · Team 27</p>
+<h1>Bumplebee</h1>
+<p class="sub">Playing tetherball with a DJI Tello:<br>marker localization, a delay-compensated EKF and balloon interception</p>
+<p class="authors">Clement Dumeril<span>·</span>Miles Young<span>·</span>Nix Gandham<span>·</span>Samina Farheen</p>
 <p class="affil">University of California, Berkeley</p>
-<p class="links"><a href="https://github.com/clementdumeril/tello-balloon-hunter">Code</a><a href="https://github.com/clementdumeril/tello-balloon-hunter/tree/main/docs/book">Code book</a><a href="#hunt">Results</a></p>
+<p class="links"><a href="https://github.com/clementdumeril/tello-balloon-hunter">Code</a><a href="#results">Results</a><a href="#run">Run it</a></p>
 <div class="abstract">
 <h2>Abstract</h2>
-<p>A DJI Tello finds its position from printed wall markers through its own delay-compensated EKF, flies on an identified model of its dynamics, and dashes through red balloons located by a fixed webcam. Everything runs in ROS 2 Jazzy on one laptop; the figures below are regenerated from the flight logs and from simulations that run the flight code itself.</p>
+<p>A red balloon hangs from the ceiling on a string. A DJI Tello waits beside it, predicts where the swinging balloon will be, dashes into it, brakes, flies to its other waiting point and strikes again. The drone finds its own position from 38 printed wall markers through a delay-compensated EKF built on an identified model of its dynamics. A fixed Logitech camera locates the balloon, and a damped-pendulum fit predicts its swing. Everything runs in ROS 2 Jazzy on one laptop. On December 8, the final two-point mode hit the balloon 53 times in 54 strikes over four flights, including 19 out of 19 in 4 min 16 s.</p>
 </div>
 </header>
+
 <figure class="hero">
-<video src="media/hunt_dec4_3hits.mp4" poster="media/hunt_dec4_3hits.jpg" controls muted autoplay loop playsinline preload="metadata" aria-label="Replay of the December 4 hunt flight"></video>
-<figcaption>Hunt flight of December 4, 20:41, unedited (88 s), rebuilt from its recorded ROS topics by <code>tools/flight_video.py</code>. EKF track in orange, Tello camera in green, fixed Logitech in cyan, balloon in red.</figcaption>
+<video src="media/demo_final.mp4" poster="media/demo_final.jpg" controls playsinline preload="metadata" aria-label="Demo video of the project"></video>
+<figcaption>Demo of the final system (2 min), filmed and edited by Samina Farheen.</figcaption>
 </figure>
 
+<section class="band wrap views" aria-label="Other views">
+<div class="gallery g2">
+<figure><video src="media/duo_dec8_2239_showcase.mp4" poster="media/duo_dec8_2239_showcase.jpg" controls muted playsinline preload="none" aria-label="December 8, 22:39 flight with all views"></video>
+<figcaption>The 22:39 flight of December 8, unedited (4 min 16 s, 19 hits in 19 strikes). Left, the fixed external camera with the balloon found by colour; right, the plan in the 3D map, the drone's own camera and its height against the balloon's.</figcaption></figure>
+<figure><video src="media/duo_dec8_1932_thinks.mp4" poster="media/duo_dec8_1932_thinks.jpg" controls muted playsinline preload="none" aria-label="December 8, 19:32 flight, what the drone thinks"></video>
+<figcaption>The 19:32 flight of December 8 (21 hits in 21 strikes), rebuilt from its recorded ROS topics: the EKF track, the predicted balloon and the phase of each strike.</figcaption></figure>
+</div>
+<div class="gallery g3 mt">
+<figure><img src="media/photo_drone_on_balloon.jpg" width="1600" height="1066" alt="The Tello in its cage against the red balloon" loading="lazy"><figcaption>The Tello, in a protective cage, against the 28 cm balloon.</figcaption></figure>
+<figure><img src="media/photo_balloon_room.jpg" width="1600" height="1066" alt="The red balloon hanging in front of the marker wall" loading="lazy"><figcaption>The balloon on its 1.74 m string, in front of the marker walls.</figcaption></figure>
+<figure><img src="media/photo_logitech_view.jpg" width="1600" height="1066" alt="The laptop showing the Logitech view during a flight" loading="lazy"><figcaption>The laptop during a flight: the Logitech view, with the balloon and the markers.</figcaption></figure>
+</div>
+<figure class="mt">
+<video class="vid" src="media/duo_dec8_2239_thinks.mp4" poster="media/duo_dec8_2239_thinks.jpg" controls muted playsinline preload="none" aria-label="December 8, 22:39 flight, what the drone thinks" style="max-width:860px;margin:0 auto"></video>
+<figcaption style="max-width:860px;margin:10px auto 0">The 22:39 flight as the drone saw it: 3D room scan, EKF track, the drone camera and the Logitech.</figcaption>
+</figure>
+</section>
+
 <main>
+<section id="overview" class="band wrap">
+<h2>Overview</h2>
+<div class="two r">
+<div>
+<p>The original goal was to bat a free balloon back and forth and keep it off the ground: identify an incoming balloon, plan a path to it and push it up toward a person. We kept the first two parts and changed the game to tetherball: the balloon hangs from the ceiling on a string, so it always comes back, and the drone can hit it again and again.</p>
+<p><b>Room.</b> 38 ArUco markers on two walls form the global map. The balloon (28 cm, air-filled) hangs from the ceiling on a 1.74 m string. A Logitech C922 faces the marker corner and sees the balloon.</p>
+<p><b>Sequence.</b></p>
+<ol class="steps">
+<li><b>Take off</b> and climb until the drone camera locks onto the markers.</li>
+<li><b>Move</b> to a known waiting point, P1 or P2, facing the marker corner.</li>
+<li><b>Strike:</b> wait for a confident estimate of the balloon's swing, then dash to where it will be.</li>
+<li><b>Recover:</b> brake, fly to the other point while the balloon swings away, and repeat from step 3.</li>
+</ol>
+</div>
+<figure>
+<img src="media/photo_room_scan.jpg" width="1280" height="720" alt="3D scan of the room with the markers, the balloon and a flight track" loading="lazy" style="width:100%;height:auto;border-radius:12px">
+<figcaption>The room: a 3D scan with the marker map, the balloon and the drone's track (Dec 7), next to the drone camera and the Logitech.</figcaption>
+</figure>
+</div>
+<figure class="mt wide">
+<div class="plot"><img src="media/d_17_strike_cycle.png" width="2200" height="746" alt="Strike cycle: settle, predict and plan, dash, brake, score, fly to the other point, with the guards" loading="lazy"></div>
+<figcaption>One strike in the two-point (duo) mode, with the conditions to move on, and the guards that run at every control tick.</figcaption>
+</figure>
+<figure class="mt wide">
+<div class="plot"><img src="media/d_14_system_overview.png" width="2200" height="880" alt="System overview: sensors, perception and estimation, prediction and planning, control, the Tello" loading="lazy"></div>
+<figcaption>The whole system. Red: the balloon. Grey: raw measurements. Blue: the drone's estimated state. Orange: the reference. Black: commands. The Tello's video and telemetry come back over Wi-Fi and close the loop.</figcaption>
+</figure>
+</section>
+
 <section id="system" class="band wrap">
-<h2>System</h2>
-<p>One Windows laptop runs ROS 2 Jazzy in WSL2 and talks to the Tello over Wi-Fi. The drone locates itself from 38 ArUco markers seen by its own camera. A fixed Logitech C922 locates the balloons in the same <code>map</code> frame.</p>
-<figure class="plot wide">
+<h2>System and transforms</h2>
+<p>One Windows laptop runs ROS 2 Jazzy in WSL2 and talks to the Tello over Wi-Fi. The Logitech detector runs on Windows and sends each balloon position to ROS over UDP.</p>
+<div class="two r">
+<figure>
+<div class="plot"><img src="media/d_16_frames.png" width="2200" height="842" alt="Frames: map, markers, Logitech camera, Tello body, balloon, Tello camera, and how each transform is obtained" loading="lazy"></div>
+<figcaption>Every frame hangs from <code>map</code>. The markers and the Logitech are solved once; the drone is solved again at every image.</figcaption>
+</figure>
+<div>
+<p><b>Static PnP, camera to world.</b> The Logitech's intrinsics come from a checkerboard (0.16 px). Its pose is one <code>solvePnP</code> on the 14 markers it sees, solved before each session.</p>
+<p><b>Dynamic PnP, drone to world.</b> In every Tello image, the corners of all the visible markers go into one joint PnP (SQPnP, then Levenberg–Marquardt refinement). It finds the pose $T$ that minimises the reprojection error $\sum \lVert q_{ij} - \pi(T P_{ij}) \rVert^2$ between the corners seen, $q_{ij}$, and the known corners in the map, $P_{ij}$. That pose goes to the EKF.</p>
+<p><b>Depth, balloon to camera.</b> The balloon's distance comes from its apparent size (next section).</p>
+</div>
+</div>
+<figure class="plot wide mt">
 <!--SVG:ros_graph-->
 <svg role="img" aria-label="ROS 2 node and topic graph of real.launch.py"
  viewBox="0.00 0.00 1804.87 581.00" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">
@@ -374,7 +438,7 @@ footer p{margin:0 0 6px}
 </svg>
 <!--/SVG:ros_graph-->
 </figure>
-<figcaption>Nodes and topics of <code>real.launch.py</code>, rendered with Graphviz from the code book's <code>docs/book/figures/ros_graph.dot</code> (<a href="media/ros_graph.svg">full size</a>).</figcaption>
+<figcaption>ROS 2 nodes and topics of <code>real.launch.py</code>, rendered with Graphviz (<a href="media/ros_graph.svg">full size</a>).</figcaption>
 <div class="two l mt">
 <figure>
 <div class="plot"><!--SVG:tf_tree-->
@@ -450,49 +514,175 @@ footer p{margin:0 0 6px}
 </g>
 </svg>
 <!--/SVG:tf_tree--></div>
-<figcaption>TF tree, from <code>docs/book/figures/tf_tree.dot</code>.</figcaption>
+<figcaption>TF tree published in ROS.</figcaption>
 </figure>
 <div>
-<p><code>map</code> has its origin on the floor under marker 49. The EKF publishes <code>map → base_link</code>, and the raw marker pose is kept apart as <code>base_link_aruco</code>. The markers and the Logitech are static transforms, solved once from the room.</p>
+<p><code>map</code> has its origin on the floor under marker 49, $z$ up. The EKF publishes <code>map → base_link</code>, and the raw marker pose is kept apart as <code>base_link_aruco</code>. The markers and the Logitech are static transforms.</p>
 </div>
 </div>
+</section>
+
+<section id="vision" class="band wrap">
+<h2>Seeing and predicting the balloon</h2>
+<figure class="wide">
+<div class="plot"><img src="media/d_15_vision_pipeline.png" width="2200" height="582" alt="From a Logitech image to a predicted balloon position" loading="lazy"></div>
+<figcaption>From a Logitech image to a predicted balloon position.</figcaption>
+</figure>
+<div class="two mt">
+<div>
+<p><b>Detection.</b> An HSV mask keeps the red pixels, and the largest blob gives the balloon's centre $(u, v)$ and width $w$ in pixels. The centre gives a ray from the camera, and the width gives the distance along it: $d = fD/w$, with $f$ the focal length in pixels and $D$ = 0.28 m the balloon's diameter. That point is moved into the map with the Logitech's pose. The detections reach ROS at about 4.5 per second, with about 1 cm of noise and 0.6 s of latency. We tried YOLO first, but its standard model does not know balloons and was not reliable enough.</p>
+<p><b>Height from the string.</b> The balloon's height is not taken from the image. It follows from the string: at a horizontal distance $r$ from the anchor, $z = z_a - \sqrt{\ell^2 - r^2}$.</p>
+<p><b>Swing model.</b> Each horizontal coordinate is a damped oscillation around the rest point $c$ below the anchor:</p>
+<div class="eq">$$x(t) = c + e^{-kt}\,(a\cos\omega t + b\sin\omega t)$$</div>
+<p>With $c$, $\omega$ and $k$ known, each detection $(t_i, x_i)$ is linear in $a$ and $b$. About 10 detections give a small least-squares problem, solved at each new detection. The period is learnt in flight by trying periods from 2 to 6 s on the last 8 s of detections and keeping the best fit. It is about 4.1 s, not the 2.6 s of a 1.74 m pendulum: an air-filled balloon weighs little more than the air it displaces, so it behaves as if gravity were about 4.1 m/s².</p>
+</div>
+<figure>
+<div class="plot"><img src="media/d_09_balloon_swing_prediction.png" width="2068" height="1047" alt="Swing fit on recent detections and the prediction against what happened" loading="lazy"></div>
+<figcaption>22:39 flight: the fit on the recent detections, the prediction ahead and what the balloon really did. Refitted offline over the whole flight, 2.2 s ahead, the median prediction error is 3.5 cm (825 predictions).</figcaption>
+</figure>
+</div>
+<details>
+<summary>The balloon simulator</summary>
+<div class="two r mt">
+<p>Nix built a tethered-balloon model: a spherical pendulum with quadratic drag and impulse impacts (RK4, 1 ms), to study what a hit does. It gives the hunt the string's geometry and runs the simulated balloon; the in-flight prediction uses the swing fit above, whose period and damping are learnt from the real balloon.</p>
+<img src="media/balloon_model.gif" width="800" height="700" alt="Animated 3D simulation of a balloon on a string hit three times by the drone" loading="lazy" style="background:#fff;border-radius:14px;padding:6px;max-height:380px;width:auto;margin:0 auto">
+</div>
+</details>
 </section>
 
 <section id="identification" class="band wrap">
 <div class="two l">
 <div>
 <h2>Identifying the drone</h2>
-<p>Each horizontal axis, from the velocity command $u$ to the velocity $v$, is a first-order lag with a delay, including the Tello's own controller:</p>
-<div class="eq">$$\tau\,\dot v(t) = K\,u(t-L) - v(t)$$</div>
-<p>An identification flight of 6 doublets per axis was fitted by grid search over $(\tau, L)$, with $K$ solved by least squares. Forward and sideways differ: $K_x = 0.66$, $K_y = 0.83$, and $L+\tau$ = 0.73 s and 0.85 s. On a separate validation flight, the fit is 81 / 67 / 87 % (forward / left / yaw), against 48 / 54 / 30 % for the previous model.</p>
+<p>We send the Tello velocity commands; its own controller does the rest. From the command $u$ to the velocity $v$, each horizontal axis behaves as a first-order lag with a delay, plus a slow drift $d$:</p>
+<div class="eq">$$\tau\,\dot v(t) = K\,u(t-L_u) + d - v(t)$$</div>
+<p>$K$ is how much speed one unit of command gives (1.40 forward, 1.33 sideways), $\tau$ = 0.85 s how fast the speed gets there, and $L_u$ = 0.35 s the delay before a command acts. A marker pose also describes the drone $L_v$ = 0.20 s in the past. Vertically, the Tello ignores commands below 0.12 and then climbs about 0.5 m/s per unit.</p>
+<p>The first fit came from doublet flights on November 13. On December 7 we refitted it on 189 three-second windows of real hunting flights and tested it on 85 others: over 3 s, the model's position error fell from 2.87 cm to 1.85 cm.</p>
 </div>
 <figure>
 <div class="tabs" role="tablist" aria-label="Identification figures">
-<button role="tab" id="ti1" aria-controls="pi1" aria-selected="true">(a) Fit</button>
-<button role="tab" id="ti2" aria-controls="pi2" aria-selected="false" tabindex="-1">(b) Cost map</button>
-<button role="tab" id="ti3" aria-controls="pi3" aria-selected="false" tabindex="-1">(c) Validation</button>
+<button role="tab" id="ti1" aria-controls="pi1" aria-selected="true">(a) Model and delays</button>
+<button role="tab" id="ti2" aria-controls="pi2" aria-selected="false" tabindex="-1">(b) Doublets</button>
+<button role="tab" id="ti3" aria-controls="pi3" aria-selected="false" tabindex="-1">(c) Where it is used</button>
 </div>
-<div role="tabpanel" id="pi1" aria-labelledby="ti1" class="plot"><img src="media/fig_ident_fit.png" width="1540" height="748" alt="Measured position and fitted model for six forward and six sideways doublets"></div>
-<div role="tabpanel" id="pi2" aria-labelledby="ti2" class="plot" hidden><img src="media/fig_ident_costmap.png" width="1164" height="598" alt="Fit cost over delay and time constant, with a long valley" loading="lazy"></div>
-<div role="tabpanel" id="pi3" aria-labelledby="ti3" class="plot" hidden><img src="media/fig_ident_validation.png" width="1539" height="1088" alt="Validation flight: identified model against the previous one" loading="lazy"></div>
-<figcaption>Output of <code>identification/step_fit.py</code> on flights <code>step_20261113_180041</code> and <code>stepval_20261113_181035</code>. In the cost map, $L$ and $\tau$ trade off along a valley: only their sum is well determined.</figcaption>
+<div role="tabpanel" id="pi1" aria-labelledby="ti1" class="plot"><img src="media/d_03_model_and_delays.png" width="2070" height="777" alt="Step response of the model and timing of command, motion and pose"></div>
+<div role="tabpanel" id="pi2" aria-labelledby="ti2" class="plot" hidden><img src="media/d_02_identification_doublets.png" width="2067" height="1047" alt="Forward doublets of November 13: position and command" loading="lazy"></div>
+<div role="tabpanel" id="pi3" aria-labelledby="ti3" class="plot" hidden><img src="media/d_01_model_usage.png" width="2115" height="637" alt="The identified model feeds the EKF prediction, the feedforward and the trajectory timing" loading="lazy"></div>
+<figcaption>(a) A command step and the timeline of one command: the motion starts $L_u$ later, and the pose that shows it arrives $L_v$ after that. (b) Identification flight of November 13 (doublets on the forward axis). (c) The same model is used three times: to predict in the EKF, to compute the feedforward, and to time the trajectories.</figcaption>
 </figure>
 </div>
 </section>
 
 <section id="ekf" class="band wrap">
+<h2>A delay-compensated EKF</h2>
 <div class="two l">
 <div>
-<h2>A delay-compensated EKF</h2>
 <p>The filter state is</p>
 <div class="eq">$$\mathbf s = [\,x,\ y,\ z,\ v_x,\ v_y,\ v_z,\ \psi,\ b,\ d_x,\ d_y\,]^\top$$</div>
-<p>with $b$ the offset of the IMU heading and $(d_x, d_y)$ the drone's slow drift. Commands are applied $L_u$ = 0.35 s late through the model above. Marker poses describe the drone $L_v$ = 0.20 s ago, so they are applied at that time in a stored history, which is then replayed to now.</p>
+<p>with $\psi$ the heading, $b$ the offset between the IMU heading and the room's, and $(d_x, d_y)$ the drift.</p>
+<p><b>Predict</b>, every 20 ms: the identified model moves the state forward with the command really sent $L_u$ earlier, rotated into the room by $\psi$. Its Jacobian $F$, taken at the current heading, moves the covariance: $P \leftarrow FPF^\top + Q$.</p>
+<p><b>Update</b>, when a measurement arrives: marker pose ($x, y, z, \psi$), ToF height, IMU yaw. Each is compared with what the state predicts. A gate rejects the ones that are too far to be plausible, such as a wrong marker. A marker pose describes the drone 0.20 s ago, so the filter goes back to that time, applies it there and replays the stored commands up to now.</p>
 </div>
 <figure>
-<div class="plot"><img src="media/fig_ekf_blackout.png" width="1561" height="528" alt="EKF error and last-known-pose error versus time without markers, on two flights" loading="lazy"></div>
-<figcaption>Marker poses hidden for 5 s every 12 s on two real flights, replayed by <code>tools/ekf_replay.py</code> with the commands really sent. On the hunt, after 2 to 5 s blind, the EKF is 9–22 cm off where the last known pose is 24–52 cm off. In the first 1.5 s at speed the error (14 cm) is larger than the filter's own $\sigma$ (3–4 cm).</figcaption>
+<div class="plot"><img src="media/d_12_ekf_dataflow.png" width="2200" height="975" alt="EKF data flow: sensors, predict and update, the state vector and who uses each part" loading="lazy"></div>
+<figcaption>What goes into the EKF and who uses each part of its state. The IMU offset $b$ is used only inside the filter.</figcaption>
 </figure>
 </div>
+<figure class="mt">
+<div class="tabs" role="tablist" aria-label="EKF figures">
+<button role="tab" id="te1" aria-controls="pe1" aria-selected="true">(a) State in flight</button>
+<button role="tab" id="te2" aria-controls="pe2" aria-selected="false" tabindex="-1">(b) Against the markers</button>
+<button role="tab" id="te3" aria-controls="pe3" aria-selected="false" tabindex="-1">(c) Uncertainty</button>
+<button role="tab" id="te4" aria-controls="pe4" aria-selected="false" tabindex="-1">(d) Markers hidden</button>
+</div>
+<div role="tabpanel" id="pe1" aria-labelledby="te1" class="plot"><img src="media/d_13_ekf_state.png" width="2066" height="1889" alt="Position, velocity, heading and drift estimated over two strikes" loading="lazy" style="max-width:760px;margin:0 auto"></div>
+<div role="tabpanel" id="pe2" aria-labelledby="te2" class="plot" hidden><img src="media/d_04_ekf_vs_aruco.png" width="2068" height="1107" alt="EKF position against the raw marker poses" loading="lazy"></div>
+<div role="tabpanel" id="pe3" aria-labelledby="te3" class="plot" hidden><img src="media/d_05_ekf_sigma.png" width="2061" height="657" alt="EKF uncertainty growing without poses and shrinking with them" loading="lazy"></div>
+<div role="tabpanel" id="pe4" aria-labelledby="te4" class="plot" hidden><img src="media/fig_ekf_blackout.png" width="1561" height="528" alt="EKF error and last-known-pose error without markers" loading="lazy"></div>
+<figcaption>(a) The full state over two strikes of the 22:39 flight, replayed through <code>core/ekf_core.py</code> with the flight's commands, poses and telemetry (it matches the position logged in flight to 0.9 cm median). During the hold the filter learns a sideways drift, then lets it fade. (b) The filtered position against the raw marker poses. (c) $\sigma_{xy}$ grows when poses stop and shrinks when they return. (d) Marker poses hidden for 5 s every 12 s on two earlier flights: after 2 to 5 s blind, the EKF is 9–22 cm off, where the last known pose is 24–52 cm off.</figcaption>
+</figure>
+</section>
+
+<section id="control" class="band wrap">
+<h2>Control and planning</h2>
+<figure class="wide">
+<div class="plot"><img src="media/d_06_control_block_diagram.png" width="2200" height="770" alt="Control loop: reference, feedforward, PID, saturation, body rotation, Tello model, camera delay, EKF" loading="lazy"></div>
+<figcaption>The horizontal control loop. The feedforward (orange) inverts the identified model; the PID corrects what is left with the EKF's estimates, $\hat p$ in blue, $\hat v$ in purple, $\hat\psi$ in green and $\hat d$ in red.</figcaption>
+</figure>
+<div class="two mt">
+<div>
+<p><b>Horizontal: feedforward plus PID.</b> The command is computed from the trajectory before any error appears:</p>
+<div class="eq">$$u = K^{-1}\big(v_d + \tau a_d - \hat d\big)\big|_{t+L_u} + k_p e + k_i \!\int\! e + k_d (v_d - \hat v)$$</div>
+<p>The first term is the model inverted: the command that gives the speed $v_d$, plus $\tau a_d$ because the speed lags, minus the drift. It reads the trajectory $L_u$ ahead, because that is when the command will act. It is the same idea as computed torque: the model does most of the work (83 % of the command at a typical tick of a dash), and the PID ($k_p$ 0.8, $k_i$ 0.3, $k_d$ 0.5) corrects the rest. The command is then capped, rotated into the drone's frame by $R(-\hat\psi)$, and sent as <code>rc</code> at 20 Hz through the driver's safety filter.</p>
+<p><b>Height and heading.</b> The desired climb rate $v_{d,z} + 0.7\,e_z$ goes through the inverted vertical model, $u_z = \operatorname{sign}(v)(0.12 + |v|/0.5)$, so small corrections are not lost in the dead zone. The heading is a plain P.</p>
+<p><b>Trajectories.</b> Every move, including holding still, is a rest-to-rest quintic $s(r) = 10r^3 - 15r^4 + 6r^5$. Its duration is the shortest that keeps the command, $(v + \tau a)/K$, under 0.9, and it is checked against the room's free space before flying.</p>
+<p><b>Intercept.</b> Predict the balloon, plan a dash to it, find when the two are closest, and repeat 5 times to refine the meeting time $t_m$. The dash aims 10 cm past the balloon centre, at its centre height. The brake starts when the drone, projected 0.6 s ahead, reaches the centre.</p>
+</div>
+<div>
+<figure>
+<div class="plot"><img src="media/d_07b_feedforward_vs_pid_slide.png" width="1648" height="672" alt="A simulated dash: PID alone lags 50 cm, feedforward plus PID less than 1 cm" loading="lazy"></div>
+<figcaption>A 1.06 m dash simulated on the identified model. A PID alone has to fall behind to produce the command the dash needs: it lags by up to 50 cm. With the feedforward the lag stays under 1 cm (the model is the plant here, so this is the best case).</figcaption>
+</figure>
+<figure class="mt">
+<div class="plot"><img src="media/d_08_real_dash_tracking.png" width="2066" height="777" alt="The real dashes of the 22:39 flight against their reference, and the tracking error" loading="lazy"></div>
+<figcaption>The real dashes of the 22:39 flight: median tracking error 7.9 cm, 90th percentile 16 cm. The tail includes the moments when the balloon physically stops the drone.</figcaption>
+</figure>
+</div>
+</div>
+</section>
+
+<section id="results" class="band wrap">
+<h2>Results</h2>
+<div class="two l">
+<div>
+<p>December 8 was the last flight day: 13 flights with the balloon, in three modes.</p>
+<ul class="plain">
+<li><b>Tether</b>: the drone waits at one hold point beside the balloon.</li>
+<li><b>Lane</b>: four waiting points on a line, facing the marker corner, with the balloon behind it: it backs into the balloon, so its camera never leaves the markers.</li>
+<li><b>Duo</b>: the lane cut to two points, P1 and P2, one strike from each in turn. This is the final mode.</li>
+</ul>
+<table>
+<thead><tr><th>Start</th><th>Mode</th><th class="n">Hits / strikes</th><th class="n">Flight</th></tr></thead>
+<tbody>
+<tr><td>16:21</td><td>tether</td><td class="n">1 / 1</td><td class="n">93 s</td></tr>
+<tr><td>16:42</td><td>tether</td><td class="n">4 / 4</td><td class="n">137 s</td></tr>
+<tr><td>17:12</td><td>lane</td><td class="n">1 / 1</td><td class="n">95 s</td></tr>
+<tr><td>17:52</td><td>lane</td><td class="n">7 / 8</td><td class="n">166 s</td></tr>
+<tr><td>18:10</td><td>lane</td><td class="n">2 / 2</td><td class="n">99 s</td></tr>
+<tr><td>18:24</td><td>lane</td><td class="n">5 / 5</td><td class="n">84 s</td></tr>
+<tr><td>18:31</td><td>lane</td><td class="n">1 / 1</td><td class="n">43 s</td></tr>
+<tr><td>18:36</td><td>lane</td><td class="n">5 / 5</td><td class="n">229 s</td></tr>
+<tr><td>18:47</td><td>lane</td><td class="n">6 / 6</td><td class="n">103 s</td></tr>
+<tr><td>19:24</td><td>duo</td><td class="n">5 / 5</td><td class="n">109 s</td></tr>
+<tr><td>19:27</td><td>duo</td><td class="n">8 / 9</td><td class="n">132 s</td></tr>
+<tr><td>19:32</td><td>duo</td><td class="n hit">21 / 21</td><td class="n">256 s</td></tr>
+<tr><td>22:39</td><td>duo</td><td class="n hit">19 / 19</td><td class="n">256 s</td></tr>
+</tbody></table>
+<p style="margin-top:10px;font-size:15.5px;color:var(--mute)">85 hits in 87 strikes over the day; 53 in 54 in duo mode. Five more attempts never left the pad: the driver refuses to take off when the drone's video comes at less than its normal 25–30 images/s (5–12 that day, with a warm drone).</p>
+</div>
+<figure>
+<div class="plot"><img src="media/d_10_flight_top_view.png" width="1226" height="1165" alt="Top view of the 22:39 flight: P1, P2, dashes, brakes, returns and the balloon" loading="lazy"></div>
+<figcaption>The 22:39 flight from above: the two waiting points, the dashes, the brakes, the way back and the balloon.</figcaption>
+</figure>
+</div>
+<figure class="mt">
+<div class="plot"><img src="media/d_11_results.png" width="2066" height="745" alt="Height of the drone against the balloon centre at each contact, and where the time of a strike goes" loading="lazy"></div>
+<figcaption>22:39 flight, 19 strikes. (a) The drone's height minus the balloon centre at contact: +0.3 cm on average, with a spread of 4.0 cm. (b) Where the 11.2 s of a strike go. The largest cost, 3.3 s per strike, is re-centring after arriving more than 15 cm off the waiting point.</figcaption>
+</figure>
+<details>
+<summary>Earlier flights: the December 7 and December 4 hunts</summary>
+<p class="mt">Before tetherball, the drone hunted a balloon that people carried around the room: it held at one point and flew one straight dash to 25 cm beyond the balloon as soon as it had been steady for 0.3 s.</p>
+<div class="gallery g2">
+<figure><video src="media/hunt_dec7_1618.mp4" poster="media/hunt_dec7_1618.jpg" controls muted playsinline preload="none" aria-label="December 7 hunt"></video>
+<figcaption>Dec 7, 16:18, unedited (3 min 26 s): 13 dashes, 11 within 12 cm of the balloon centre.</figcaption></figure>
+<figure><div class="plot"><img src="media/fig_hunt7_dashes.png" width="1641" height="718" alt="The fourteen dashes of December 7" loading="lazy"></div>
+<figcaption>Dec 7: the fourteen dashes; the red line is the balloon as the Logitech saw it.</figcaption></figure>
+<figure><video src="media/hunt_dec4_3hits.mp4" poster="media/hunt_dec4_3hits.jpg" controls muted playsinline preload="none" aria-label="December 4 hunt"></video>
+<figcaption>Dec 4, 20:41 (88 s): the first hunt with hits, three of four; then a pose jump on the way back and the zone guard landed the drone.</figcaption></figure>
+<figure><video src="media/first_flight_nov19.mp4" poster="media/first_flight_nov19.jpg" controls muted playsinline preload="none" aria-label="November 19 flight"></video>
+<figcaption>Nov 19: the first autonomous legs with the EKF and the safety chain.</figcaption></figure>
+</div>
+</details>
 </section>
 
 <section id="latency" class="band wrap">
@@ -500,101 +690,72 @@ footer p{margin:0 0 6px}
 <div>
 <h2>Latency: from a crash to no gap</h2>
 <p>On December 3 the drone's images arrived 5 to 10 s late. The EKF refused 257 of 538 poses, and the camera failsafe landed the drone after 53 s.</p>
-<p>Three fixes made Dec 4 possible. A video reader now drops any image older than 0.3 s. Every timer moved to a monotonic clock, because the WSL clock jumped 1–2 s every 30 s: the longest rc silence went from 1.75 s to 0.18 s. A keeper stops Windows from dropping the drone's Wi-Fi.</p>
+<p>Three fixes made the later flights possible. A video reader now drops any image older than 0.3 s. Every timer moved to a monotonic clock, because the WSL clock jumped 1–2 s every 30 s: the longest rc silence went from 1.75 s to 0.18 s. A keeper stops Windows from dropping the drone's Wi-Fi. Later, the Logitech moved to MJPEG, because its raw 720p stream starved the drone's USB Wi-Fi dongle.</p>
 </div>
 <figure>
 <div class="plot"><img src="media/fig_latency.png" width="1560" height="507" alt="Time since the last camera image and gaps between marker poses, December 3 and December 4" loading="lazy"></div>
-<figcaption>From the telemetry and pose logs of the two hunts. Dec 3: two video outages, the second one landing the drone, and a 12.3 s gap between poses. Dec 4: longest gap 0.28 s.</figcaption>
+<figcaption>Dec 3: two video outages, the second one landing the drone, and a 12.3 s gap between poses. Dec 4: longest gap 0.28 s.</figcaption>
 </figure>
 </div>
-</section>
-
-<section id="balloons" class="band wrap">
-<div class="two r">
-<div>
-<h2>Balloons</h2>
-<p>The Logitech calibrates itself on the wall markers: intrinsics and pose in one solve, 1.02 px RMS. A colour mask finds the red balloon, its known diameter gives the depth, and it must stay within 15 cm for 1 s before the drone attacks.</p>
-<p>We also built a tethered-balloon model, a spherical pendulum with quadratic drag and impulse impacts (RK4, 1 ms), to study what a hit does. The flight code does not use it.</p>
-</div>
-<figure>
-<img src="media/balloon_model.gif" width="800" height="700" alt="Animated 3D simulation of a balloon on a string hit three times by the drone" loading="lazy" style="background:#fff;border-radius:14px;padding:6px;max-height:440px;width:auto;margin:0 auto">
-<figcaption><code>src/balloon_model/balloon_model.py</code>: three scripted impacts. No buoyancy term and no propeller wash yet.</figcaption>
-</figure>
-</div>
-</section>
-
-<section id="hunt" class="band wrap">
-<div class="two l">
-<figure>
-<div class="plot"><img src="media/fig_hunt_map.png" width="861" height="1061" alt="Top view of the room: markers, flight zone, drone track, planned dashes and the four balloons" loading="lazy"></div>
-<figcaption>Dec 4, flight 3, top view in the <code>map</code> frame: marker map, flight zone, the estimated track, the planned dashes and the Logitech.</figcaption>
-</figure>
-<div>
-<h2>The hunt</h2>
-<p>The drone holds at $(0.00, 1.70)$ m, facing the corner so that two walls of markers stay in view. When a balloon is stable it plans a quintic dash to 25 cm beyond the centre, and tracks it with the model's feedforward plus a PI on the EKF.</p>
-<table>
-<thead><tr><th>#</th><th class="n">Dash</th><th class="n">Closest</th><th>Result</th></tr></thead>
-<tbody>
-<tr><td>1</td><td class="n">1.02 m, 3.4 s</td><td class="n">18 cm</td><td class="hit">Hit</td></tr>
-<tr><td>2</td><td class="n">1.02 m, 3.4 s</td><td class="n">28 cm</td><td class="hit">Counted hit</td></tr>
-<tr><td>3</td><td class="n">1.38 m, 4.5 s</td><td class="n">14 cm</td><td class="hit">Hit, balloon moved 55 cm</td></tr>
-<tr><td>4</td><td class="n">0.72 m, 2.5 s</td><td class="n">—</td><td class="miss">Landed on the way back</td></tr>
-</tbody></table>
-<p style="margin-top:10px;font-size:15.5px;color:var(--mute)">Contact is below about 25 cm, so balloon 2 is a generous count. The drone took 0.2 s from "balloon ready" to the start of each dash.</p>
-</div>
-</div>
-<figure class="mt">
-<div class="plot"><img src="media/fig_hunt_dashes.png" width="1644" height="498" alt="The four dashes: planned path, estimated path, way back and the balloon seen by the Logitech" loading="lazy"></div>
-<figcaption>The four dashes from <code>tracking.csv</code>; the dotted circle is contact distance. Median tracking error: hold 6 cm, dash 20 cm, way back 35 cm. On the way back after dash 4, at up to 1.2 m/s, two poses jumped 43 and 53 cm and the zone guard landed the drone.</figcaption>
-</figure>
-<details>
-<summary>Other flights, including the ones that failed</summary>
-<div class="gallery">
-<figure><video src="media/hunt_dec4_flight1.mp4" poster="media/hunt_dec4_flight1.jpg" controls muted playsinline preload="none" aria-label="December 4, flight 1"></video>
-<figcaption>Dec 4, flight 1, code defaults (1.50 m, heading −90°): the markers left the image twice and a wrong pose landed the drone.</figcaption></figure>
-<figure><video src="media/first_flight_nov19.mp4" poster="media/first_flight_nov19.jpg" controls muted playsinline preload="none" aria-label="November 19 flight"></video>
-<figcaption>Nov 19: first autonomous legs with the EKF and the safety chain.</figcaption></figure>
-</div>
-</div>
-</details>
 </section>
 
 <section id="simulation" class="band wrap">
 <h2>Simulation with the flight code</h2>
-<p>The two controller simulations below run the project's own modules on a simulated clock. The drone is the fake drone's dynamics (<code>FakeWorld.step</code>, the identified model). The estimator is <code>DroneEKF</code>, fed with delayed noisy marker poses. The driver's <code>CommandFilter</code> runs at 20 Hz, and <code>Hunt.plan_dash</code> and <code>Strike.track</code> plan and track the dashes. Only the ROS messaging is replaced.</p>
+<p>The simulations run the project's own modules on a simulated clock. The drone is the identified model (<code>FakeWorld</code>), the balloon is a pendulum (<code>FakeTether</code>), and the estimator, driver filter, planner and tracker are the flight code. Only the ROS messaging is replaced. <code>tello.bat mock</code> runs the whole stack on the fake drone, with a virtual camera rendering the real marker map with the 0.20 s video delay.</p>
 <div class="two mt">
 <figure>
-<div class="plot"><img src="media/fig_sim_hold.png" width="1580" height="1190" alt="Simulated position hold: positions, height, requested and sent rc commands, EKF sigma" loading="lazy"></div>
-<figcaption>Position hold and safety chain, with a 6 cm/s drift. After a forward push the hold settles within 6 cm of its target (1.5 cm on average). The ceiling guard brakes a climb toward the 2.6 m limit. With markers hidden, the hold lets go once $\sigma_{xy}$ passes 12 cm.</figcaption>
+<div class="plot"><img src="media/fig_sim_hold.png" width="1580" height="1190" alt="Simulated position hold" loading="lazy"></div>
+<figcaption>Position hold and safety chain, with a 6 cm/s drift. With markers hidden, the hold lets go once $\sigma_{xy}$ passes 12 cm.</figcaption>
 </figure>
 <figure>
 <video class="vid" src="media/hunt_simulation.mp4" poster="media/hunt_simulation.jpg" controls muted playsinline preload="none" aria-label="The hunt on the fake drone"></video>
-<figcaption>The whole hunt with <code>mock:=true</code>: only the Tello is replaced, by a virtual camera rendering the real marker map with the identified dynamics and the 0.20 s video delay.</figcaption>
+<figcaption>The hunt with <code>mock:=true</code>: only the Tello is replaced.</figcaption>
 </figure>
 </div>
-<figure class="mt">
-<div class="plot"><video src="media/sim_dashes.mp4" poster="media/sim_dashes.png" controls muted loop playsinline preload="none" width="1280" height="440" aria-label="The four dashes simulated against the flown ones"></video></div>
-<figcaption>The four Dec 4 dashes replanned from the real start points. The planner gives exactly the distances and durations of the flight log. In simulation the drone tracks within 3–6 cm rms, against a 20 cm median in flight: the model has no pose jumps, no motion blur and no moving balloon.</figcaption>
-</figure>
 </section>
 
 <section id="limits" class="band wrap">
-<h2>What does not work yet</h2>
+<h2>Challenges and what is next</h2>
+<div class="two">
+<div>
+<h3>Challenges</h3>
 <ul class="plain">
-<li><b>One successful flight.</b> The 3 of 4 result is a single flight; we have no hit rate over many runs.</li>
-<li><b>The way back after a dash</b> is too fast and makes poses jump 40–50 cm. Refusing poses that move faster than the drone's own measured velocity would address it.</li>
-<li><b>The filter is overconfident at speed.</b> In the first second without markers its $\sigma$ is 3–4 times smaller than its real error.</li>
-<li><b>Simulation is optimistic.</b> It tracks dashes within 3–6 cm when the real drone does 20 cm, because it has no pose jumps or blur.</li>
-<li><b>Light, battery, heat.</b> Motion blur in a dim room, about two hunts per battery, and the drone at 77 °C after 92 s.</li>
+<li><b>Latency.</b> 0.35 s before a command acts, 0.20 s before a pose arrives, 0.6 s for a balloon detection. Every part of the code had to work in the past and predict forward.</li>
+<li><b>Hardware.</b> A light drone, telemetry at 10 Hz, about two flights per battery, and the drone at 77 °C after 92 s. A warm drone sends its video at 5–12 images/s instead of 25–30.</li>
+<li><b>YOLO.</b> The standard model does not know balloons; colour segmentation was more reliable for this one red balloon.</li>
+<li><b>Lighting.</b> Uneven light hurt both cameras: blur on the drone camera in a dim room, colour shifts on the Logitech.</li>
+<li><b>Balloon dynamics.</b> A light balloon with a large surface is pushed by the propellers' wash before the drone touches it.</li>
 </ul>
+</div>
+<div>
+<h3>Next steps</h3>
+<ul class="plain">
+<li><b>MPC.</b> Predict the balloon with its full 3D dynamics and plan the interception as one optimisation.</li>
+<li><b>Angled approach.</b> Choose the angle of attack to limit the impact and send the balloon where we want.</li>
+<li><b>Human interaction.</b> Shorter pose estimation and decisions, to answer a person hitting the balloon back.</li>
+<li><b>Faster cycle.</b> The slow re-centring after a strike costs 3.3 s of the 11.2 s; arriving closer to the waiting point would cut it.</li>
+</ul>
+</div>
+</div>
+</section>
+
+<section id="run" class="band wrap">
+<h2>Run it</h2>
+<p>The code is on <a href="https://github.com/clementdumeril/tello-balloon-hunter">GitHub</a>; its README has the details. In short:</p>
+<ol class="steps">
+<li>Windows 11 with WSL2 (Ubuntu 24.04), a USB Wi-Fi dongle for the Tello, a Logitech C922, the markers printed and placed (<code>tools/make_print_sheets.py</code>).</li>
+<li>Install ROS 2 Jazzy in WSL: <code>bash scripts/wsl/setup_ros_jazzy.sh</code>, then build with <code>colcon build --symlink-install</code> in <code>~/tello_ws</code>.</li>
+<li>Calibrate once: the Tello camera (<code>tools/calibrate_camera.py</code>), the marker map (<code>tools/room_mapper.py</code>), the Logitech (<code>tools/ext_camera.py locate</code>).</li>
+<li>Fly: <code>tello.bat duo</code> starts the Logitech detector, ROS and the mission; press ENTER to take off. <code>tello.bat mock</code> runs the same with a fake drone.</li>
+</ol>
 </section>
 </main>
 
 <footer class="band">
 <div class="in">
-<div><p><b>Team</b></p><p>Clement Dumeril, Miles Young, Nix Gandham, Samina Farhin</p><p>EECS C106A / 206A, UC Berkeley, Fall 2026</p></div>
-<div><p><b>Source</b></p><p><a href="https://github.com/clementdumeril/tello-balloon-hunter">github.com/clementdumeril/tello-balloon-hunter</a></p><p>Details of every file are in the code book (<code>docs/book</code>).</p></div>
-<div><p><b>Figures</b></p><p>Regenerated from the flight logs by <code>website/scripts/make_figures.py</code> and <code>sim_controller.py</code>.</p></div>
+<div><p><b>Team 27</b></p><p>Clement Dumeril, Miles Young, Nix Gandham, Samina Farheen</p><p>EECS C106A / 206A, UC Berkeley, Fall 2026</p></div>
+<div><p><b>Source</b></p><p><a href="https://github.com/clementdumeril/tello-balloon-hunter">github.com/clementdumeril/tello-balloon-hunter</a></p></div>
+<div><p><b>Figures</b></p><p>Plots regenerated from the flight logs; diagrams drawn with matplotlib from the code's own parameters.</p></div>
 </div>
 </footer>
 

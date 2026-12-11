@@ -23,6 +23,7 @@ from tello_driver.identification import step_fit as SF  # noqa: E402
 IDENT, VALID = DATA / "step_20261113_180041", DATA / "stepval_20261113_181035"
 HUNT4, ROS4 = DATA / "hunt_20261204_204154", DATA / "20261204_204154"
 HUNT3 = DATA / "hunt_20261203_113011"
+HUNT7, ROS7 = DATA / "hunt_20261207_161826", DATA / "20261207_161824"
 CACHE = HERE / ".cache"
 AX_NAME = {"x": "forward $x$", "y": "left $y$", "yaw": r"yaw $\psi$"}
 
@@ -111,8 +112,8 @@ def fig_validation():
 
 
 # ------------------------------------------------------------------ the Dec 4 hunt
-def hunt_events():
-    m = pd.read_csv(HUNT4 / "mission.csv")
+def hunt_events(hunt=HUNT4):
+    m = pd.read_csv(hunt / "mission.csv")
     balloons = []
     for t, txt in zip(m.t, m.text):
         g = re.search(r"RED BALLOON at \(([-+.\d]+), ([-+.\d]+), ([-+.\d]+)\)", txt)
@@ -121,6 +122,11 @@ def hunt_events():
         g = re.search(r"closest approach (\d+) cm", txt)
         if g and balloons:
             balloons[-1]["closest"] = int(g.group(1))
+            balloons[-1]["hit"] = "HIT" in txt
+            r = re.search(r"([\d.]+) s from detection to dash", txt)
+            balloons[-1]["react"] = float(r.group(1)) if r else math.nan
+        if txt.startswith("STOP") and balloons and "closest" not in balloons[-1]:
+            balloons[-1]["stop"] = txt
     return balloons
 
 
@@ -138,13 +144,14 @@ def phases(tr):
     return [(g.phase.iloc[0], g) for _, g in tr.groupby(run)]
 
 
-def fig_map():
-    tr = pd.read_csv(HUNT4 / "tracking.csv")
-    P = pd.read_csv(HUNT4 / "poses.csv")
-    mk = yaml.safe_load(open(ROS4 / "markers.yaml"))["markers"]
-    cam = yaml.safe_load(open(ROS4 / "ext_camera.yaml"))
+def fig_map(hunt=HUNT4, ros=ROS4, hold=(0.0, 1.70), out="fig_hunt_map.png", landed="no hit (landed)"):
+    tr = pd.read_csv(hunt / "tracking.csv")
+    P = pd.read_csv(hunt / "poses.csv")
+    mk = yaml.safe_load(open(ros / "markers.yaml"))["markers"]
+    cam = yaml.safe_load(open(ros / "ext_camera.yaml"))
     zone = yaml.safe_load(open(REPO / "config" / "flight_zone_band.yaml"))
-    balloons = hunt_events()
+    balloons = hunt_events(hunt)
+    many = len(balloons) > 6
 
     fig, a = plt.subplots(figsize=(4.6, 4.9))
     a.add_patch(Rectangle((zone["x_min"], zone["y_min"]), zone["x_max"] - zone["x_min"], zone["y_max"] - zone["y_min"],
@@ -154,21 +161,28 @@ def fig_map():
         yaw = math.radians(m["yaw_deg"])
         dx, dy = -math.sin(yaw) * 0.09, math.cos(yaw) * 0.09   # the marker's extent along its wall
         a.plot([m["x"] - dx, m["x"] + dx], [m["y"] - dy, m["y"] + dy], color=C["ink"], lw=2.2, solid_capstyle="butt")
-    a.plot([], [], color=C["ink"], lw=2.2, label="ArUco markers (38)")
-    a.plot(P.x, P.y, color=C["ekf"], lw=0.9, alpha=0.9, label="drone estimate (marker poses)")
+    a.plot([], [], color=C["ink"], lw=2.2, label=f"ArUco markers ({len(mk)})")
+    a.plot(P.x, P.y, color=C["ekf"], lw=0.6 if many else 0.9, alpha=0.6 if many else 0.9,
+           label="drone estimate (marker poses)")
     for ph, g in phases(tr):
         if ph == "dash":
             a.plot(g.xd, g.yd, color=C["ink"], lw=0.8, ls=(0, (2, 1.5)))
     a.plot([], [], color=C["ink"], lw=0.8, ls=(0, (2, 1.5)), label="planned dashes")
     for i, b in enumerate(balloons):
         hit = "closest" in b
-        a.add_patch(Circle(b["p"][:2], 0.15, fc=C["red"], ec="none", alpha=0.85 if hit else 0.35))
-        lab = f"{i + 1}: {b['closest']} cm" if hit else f"{i + 1}: no hit (landed)"
+        a.add_patch(Circle(b["p"][:2], 0.15, fc=C["red"], ec="none",
+                           alpha=(0.35 if many else 0.85) if hit else 0.2))
+        if many:   # many balloons: only the dash number, the distances are in the table
+            a.text(b["p"][0], b["p"][1], str(i + 1), fontsize=6.5, va="center", ha="center", color="white",
+                   fontweight="bold")
+            continue
+        lab = f"{i + 1}: {b['closest']} cm" if hit else f"{i + 1}: {landed}"
         dx, ha = (-0.18, "right") if i == 0 else (0.18, "left")
         a.text(b["p"][0] + dx, b["p"][1], lab, fontsize=7.5, va="center", ha=ha, color=C["ink"],
                bbox=dict(fc="white", ec="none", alpha=0.8, pad=0.6))
-    a.plot([], [], "o", color=C["red"], ms=7, label="red balloons (closest approach)")
-    a.plot(0.0, 1.70, "+", color=C["ink"], ms=9, mew=1.4, label="hold point")
+    a.plot([], [], "o", color=C["red"], ms=7, label="red balloons (dash number)" if many else
+           "red balloons (closest approach)")
+    a.plot(*hold, "+", color=C["ink"], ms=9, mew=1.4, label="hold point")
     cx, cy = cam["C_map"][0], cam["C_map"][1]
     ax_ = np.array(cam["R_cam_to_map"])[:, 2]
     a.plot(cx, cy, "^", color=C["cam"], ms=8, label="Logitech C922")
@@ -180,17 +194,20 @@ def fig_map():
     a.set_xlabel("$x$ [m]  (map frame)")
     a.set_ylabel("$y$ [m]")
     a.legend(loc="upper center", bbox_to_anchor=(0.5, -0.12), ncol=2, fontsize=7.2, handlelength=1.6)
-    save(fig, "fig_hunt_map.png")
+    save(fig, out)
 
 
-def fig_dashes():
-    tr = pd.read_csv(HUNT4 / "tracking.csv")
-    bl = pd.read_csv(ROS4 / "balloons.csv")
-    bl["t"] += session_start(ROS4)   # the recorder logs the time since the session started
-    balloons = hunt_events()
+def fig_dashes(hunt=HUNT4, ros=ROS4, out="fig_hunt_dashes.png", rows=1, cols=4, landed="landed on the way back"):
+    tr = pd.read_csv(hunt / "tracking.csv")
+    bl = pd.read_csv(ros / "balloons.csv")
+    bl["t"] += session_start(ros)   # the recorder logs the time since the session started
+    balloons = hunt_events(hunt)
     runs = phases(tr)
     dashes = [(i, g) for i, (ph, g) in enumerate(runs) if ph == "dash"]
-    fig, axs = plt.subplots(1, 4, figsize=(7.4, 2.35))
+    fig, axs = plt.subplots(rows, cols, figsize=(7.4, 2.35 * rows if rows == 1 else 1.55 * rows + 0.5))
+    axs = np.atleast_1d(axs).ravel()
+    for a in axs[len(dashes):]:
+        a.axis("off")
     for k, (a, (i, g)) in enumerate(zip(axs, dashes)):
         b = balloons[k]
         back = runs[i + 1][1] if i + 1 < len(runs) else None
@@ -204,22 +221,37 @@ def fig_dashes():
         a.add_patch(Circle(b["p"][:2], 0.15, fc=C["red"], ec="none", alpha=0.25))
         a.add_patch(Circle(b["p"][:2], 0.25, fill=False, ec=C["red"], ls=":", lw=0.8))
         a.plot(g.x.iloc[0], g.y.iloc[0], "o", ms=3.5, color=C["ekf"])
-        res = f"{b['closest']} cm" if "closest" in b else "landed on the way back"
-        a.set_title(f"dash {k + 1}: {res}", loc="left", fontsize=8.5)
+        res = f"{b['closest']} cm" if "closest" in b else landed
+        a.set_title(f"dash {k + 1}: {res}", loc="left", fontsize=8.5 if rows == 1 else 7)
         c = (np.array([g.xd.min(), g.yd.min()]) + np.array([g.xd.max(), g.yd.max()])) / 2
         a.set_xlim(c[0] - 0.75, c[0] + 0.75)
         a.set_ylim(c[1] - 0.75, c[1] + 0.75)
         a.set_aspect("equal")
-        a.tick_params(labelsize=7)
-    axs[0].set_ylabel("$y$ [m]")
-    for a in axs:
-        a.set_xlabel("$x$ [m]")
-    h, l = axs[2].get_legend_handles_labels()
-    h2, l2 = axs[0].get_legend_handles_labels()
-    h, l = h + [x for x, y in zip(h2, l2) if y not in l], l + [y for y in l2 if y not in l]
-    fig.legend(h, l, loc="lower center", ncol=5, bbox_to_anchor=(0.5, -0.04), fontsize=7.5)
-    fig.tight_layout(rect=(0, 0.06, 1, 1), w_pad=0.6)
-    save(fig, "fig_hunt_dashes.png")
+        a.tick_params(labelsize=7 if rows == 1 else 5.5)
+        if rows > 1:
+            a.set_xticks([])
+            a.set_yticks([])
+    if rows == 1:
+        axs[0].set_ylabel("$y$ [m]")
+        for a in axs:
+            a.set_xlabel("$x$ [m]")
+    h, l = [], []
+    for a in axs[:len(dashes)]:
+        for x, y in zip(*a.get_legend_handles_labels()):
+            if y not in l:
+                h.append(x)
+                l.append(y)
+    fig.legend(h, l, loc="lower center", ncol=5, bbox_to_anchor=(0.5, -0.04 if rows == 1 else 0.0), fontsize=7.5)
+    fig.tight_layout(rect=(0, 0.06 if rows == 1 else 0.05, 1, 1), w_pad=0.6)
+    save(fig, out)
+
+
+def fig_map7():
+    fig_map(HUNT7, ROS7, hold=(0.0, 1.30), out="fig_hunt7_map.png")
+
+
+def fig_dashes7():
+    fig_dashes(HUNT7, ROS7, out="fig_hunt7_dashes.png", rows=2, cols=7, landed="zone guard, landed")
 
 
 # ------------------------------------------------------------------ EKF without markers
@@ -298,6 +330,7 @@ def fig_latency():
 
 
 FIGS = {"ident": fig_ident, "valid": fig_validation, "map": fig_map, "dashes": fig_dashes,
+        "map7": fig_map7, "dashes7": fig_dashes7,
         "ekf": fig_ekf_blackout, "latency": fig_latency}
 
 if __name__ == "__main__":
