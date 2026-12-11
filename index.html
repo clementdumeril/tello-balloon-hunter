@@ -609,6 +609,15 @@ ol.steps li{margin-bottom:6px;max-width:72ch}
 <div class="plot"><img src="media/d_06_control_block_diagram.png" width="2200" height="770" alt="Control loop: reference, feedforward, PID, saturation, body rotation, Tello model, camera delay, EKF" loading="lazy"></div>
 <figcaption>The horizontal control loop. The feedforward (orange) inverts the identified model; the PID corrects what is left with the EKF's estimates, $\hat p$ in blue, $\hat v$ in purple, $\hat\psi$ in green and $\hat d$ in red.</figcaption>
 </figure>
+<div class="mt">
+<p><b>What the Tello already does by itself.</b> The Tello is not a bare quadrotor: it has its own flight controller, built in and closed to us. Its rate and attitude loops (gyroscope and IMU) keep it level, and a speed loop uses the downward camera (optical flow over the floor), the ToF sensor and the IMU to hold a speed. With a zero command it holds still and holds its height on its own.</p>
+<p>The SDK only lets us send <code>rc a b c d</code> at 20 Hz: a left/right, forward/back and up/down <b>speed</b> setpoint and a yaw rate. We never command tilt, attitude or motors. Our code is the outer layer of a cascade: it knows where the drone is in the room (markers and EKF), where it should be (the trajectory), and turns the position error into the speed to ask for.</p>
+<p>This is why the identified model is so simple. $\tau \dot v = K u(t-L_u) + d - v$ does not describe motors or tilt: it describes the Tello <i>together with</i> its speed loop, seen from outside. $K$ is how much real speed one unit of command gives, $\tau$ how fast the speed gets there, $L_u$ the delay of the Wi-Fi and the inner loops. The drift $d$ exists because the Tello's own speed estimate depends on the floor's texture and the light, so it slides slowly even with a zero command. The model is identified one axis at a time, in the drone's frame: forward ($K$ 1.40) and sideways ($K$ 1.33).</p>
+</div>
+<figure class="wide mt">
+<div class="plot"><img src="media/d_18_cascade.png" width="2200" height="668" alt="Cascade: our position loop sends speed setpoints to the Tello's own speed, attitude and rate loops" loading="lazy"></div>
+<figcaption>Two nested loops. Ours (left, position) runs on the laptop with the EKF's estimates; the Tello's (right, speed, attitude, rate) is built in. From outside, the whole right-hand box behaves like $K e^{-L_u s}/(\tau s + 1)$.</figcaption>
+</figure>
 <div class="two mt">
 <div>
 <p><b>Horizontal: feedforward plus PID.</b> The command is computed from the trajectory before any error appears:</p>
