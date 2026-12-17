@@ -550,10 +550,10 @@ ol.steps li{margin-bottom:6px;max-width:72ch}
 <div class="two l">
 <div>
 <h2>Identifying the drone</h2>
-<p>We send the Tello velocity commands; its own controller does the rest. From the command $u$ to the velocity $v$, each horizontal axis behaves as a first-order lag with a delay, plus a slow drift $d$:</p>
+<p>Now that the drone’s position is known by the camera and transforms, we want to control the drone’s dynamics. Our controller sends Tello velocity commands, and Tello's own controller does the rest. From the command u to the velocity v, each horizontal axis behaves as a first-order lag with a delay, plus a slow drift $d$:</p>
 <div class="eq">$$\tau\,\dot v(t) = K\,u(t-L_u) + d - v(t)$$</div>
-<p>$K$ is how much speed one unit of command gives (1.40 forward, 1.33 sideways), $\tau$ = 0.85 s, how fast the speed gets there, and $L_u$ = 0.35 s, the delay before a command acts. A marker pose also describes the drone $L_v$ = 0.20 s in the past. Vertically, the Tello ignores commands below 0.12 and then climbs about 0.5 m/s per unit.</p>
-<p>The first fit came from doublet flights on November 13. On December 7 we refitted it on 189 three-second windows of real hunting flights and tested it on 85 others: over 3 s, the model's position error fell from 2.87 cm to 1.85 cm.</p>
+<p>The gain, $K$ is 1.40 forward, 1.33 sideways, $\tau$ = 0.85 s, is the time constant, and $L_u$ = 0.35 s, is the delay before a command acts. A marker pose also describes the drone $L_v$ = 0.20 s in the past. Vertically, the Tello ignores commands below 0.12 and then climbs about 0.5 m/s per unit.</p>
+<p>These values were obtained through drone flight tests and fitted on over 150 three-second windows of flight. By tuning these values, the model’s position error fell from 2.87 cm to 1.85 cm.</p>
 </div>
 <figure>
 <div class="tabs" role="tablist" aria-label="Identification figures">
