@@ -152,7 +152,7 @@ ol.steps li{margin-bottom:6px;max-width:72ch}
 <p class="links"><a href="https://github.com/clementdumeril/tello-balloon-hunter">Code</a><a href="#results">Results</a><a href="#run">Run it</a></p>
 <div class="abstract">
 <h2>Abstract</h2>
-<p>A red balloon hangs from the ceiling on a string. A DJI Tello waits beside it, predicts where the swinging balloon will be, dashes into it, brakes, flies to its other waiting point and strikes again. The drone finds its own position from 38 printed wall markers through a delay-compensated EKF built on an identified model of its dynamics. A fixed Logitech camera locates the balloon, and a damped-pendulum fit predicts its swing. Everything runs in ROS 2 Jazzy on one laptop. On December 8, the final two-point mode hit the balloon 53 times in 54 strikes over four flights, including 19 out of 19 in 4 min 16 s.</p>
+<p>In this project, a DJI Tello drone autonomously strikes a red balloon hanging from the ceiling on a string. Starting from a waiting point beside the balloon, the drone predicts where it will swing, dashes into it, brakes, and flies to a second waiting point before striking again. To determine its own position, the drone uses 38 printed wall markers and a delay-compensated extended Kalman filter (EKF) built on an identified model of its dynamics. Meanwhile, a fixed Logitech camera locates the balloon, and a damped-pendulum model fitted to these observations predicts its motion – all running in Robot Operating System 2 (ROS 2) Jazzy on a single laptop. In testing on December 8, the final two-point mode proved highly reliable, hitting the balloon 53 times in 54 strikes over four flights, including 19 out of 19 in 4 minutes and 16 seconds.</p>
 </div>
 </header>
 
