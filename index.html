@@ -134,9 +134,9 @@ ol.steps li{margin-bottom:6px;max-width:72ch}
 <li><a href="#identification">Identification</a></li>
 <li><a href="#ekf">EKF</a></li>
 <li><a href="#control">Control</a></li>
-<li><a href="#results">Results</a></li>
-<li><a href="#latency">Latency</a></li>
 <li><a href="#simulation">Simulation</a></li>
+<li><a href="#latency">Latency</a></li>
+<li><a href="#results">Results</a></li>
 <li><a href="#limits">Challenges</a></li>
 <li><a href="#run">Run it</a></li>
 </ol>
@@ -526,7 +526,7 @@ ol.steps li{margin-bottom:6px;max-width:72ch}
 </figure>
 <div class="two mt">
 <div>
-<p><b>Detection.</b> To detect the balloon, a hue-saturation-value (HSV) mask isolates the red pixels in each image, and the largest resulting blob gives the balloon’s center $(u, v)$ and width $w$ in pixels. The center defines a ray from the camera, while the width determines the distance along that ray: $d = fD/w$, where $f$ is the focal length in pixels and $D$ = 0.28 m is the balloon’s diameter. The resulting point is then transformed into the map frame using the Logitech camera’s pose. These detections reach Robot Operating System 2 (ROS 2) at about 4.5 detections per second, with approximately 1 cm of noise and 0.6 s of latency. We initially tried a You Only Look Once (YOLO) object detector, but its standard model did not recognize balloons reliably enough, and training an updated model would have taken too long.</p>
+<p><b>Detection.</b> An HSV mask isolates the red pixels, and the largest blob gives the balloon’s center $(u, v)$ and width $w$ in pixels. The center gives a ray from the camera and the width the distance along it, $d = fD/w$, with $f$ the focal length in pixels and $D$ = 0.28 m the balloon’s diameter. The Logitech camera’s pose moves the point into the map frame. Detections reach ROS 2 at about 4.5 per second, with about 1 cm of noise and 0.6 s of latency. A YOLO detector was tried first, but its standard model did not recognize balloons reliably, and training a new one would have taken too long.</p>
 <p><b>Height from the string.</b> The string's length and anchor point are determined from the known ceiling height and the balloon's position at rest: the balloon's height is then calculated using string length and the horizontal distance $r$ from the anchor, $z = z_a - \sqrt{\ell^2 - r^2}$.</p>
 <p><b>Swing model.</b> Each horizontal coordinate is a damped oscillation around the rest point $c$ below the anchor:</p>
 <div class="eq">$$x(t) = c + e^{-kt}\,(a\cos\omega t + b\sin\omega t)$$</div>
@@ -576,8 +576,8 @@ ol.steps li{margin-bottom:6px;max-width:72ch}
 <p>The filter state is</p>
 <div class="eq">$$\mathbf s = [\,x,\ y,\ z,\ v_x,\ v_y,\ v_z,\ \psi,\ b,\ d_x,\ d_y\,]^\top$$</div>
 <p>with $\psi$ the heading, $b$ the offset between the IMU heading and the room's, and $(d_x, d_y)$ the drift.</p>
-<p><b>Predict</b>, every 20 ms: the identified model advances the state using the command $L_u$ sent 20 ms earlier, rotated into the room by $\psi$. Its Jacobian $F$, taken at the current heading, moves the covariance: $P \leftarrow FPF^\top + Q$.</p>
-<p><b>Update</b>, when a measurement arrives: marker pose ($x, y, z, \psi$), ToF height, IMU yaw. Each is compared with what the state predicts. A gate rejects the ones that are too far to be plausible, such as a wrong marker. A marker pose describes the drone 0.20 s ago, so the filter goes back to that time, applies it there, and replays the stored commands up to now.</p>
+<p><b>Predict</b> every 20 ms with the identified model and the command sent $L_u$ = 0.35 s earlier; the Jacobian $F$ moves the covariance, $P \leftarrow FPF^\top + Q$.</p>
+<p><b>Update</b> with each marker pose, ToF height and IMU yaw; a gate rejects implausible ones. A marker pose describes the drone 0.20 s ago, so the filter rewinds to that time, applies it, and replays the stored commands up to now.</p>
 </div>
 <figure>
 <div class="plot"><img src="media/d_12_ekf_dataflow.png" width="2200" height="975" alt="EKF data flow: sensors, predict and update, the state vector and who uses each part" loading="lazy"></div>
@@ -606,9 +606,7 @@ ol.steps li{margin-bottom:6px;max-width:72ch}
 <figcaption>The horizontal control loop. The feedforward (orange) inverts the identified model; the PID corrects what remains using the EKF's estimates: $\hat p$ in blue, $\hat v$ in purple, $\hat\psi$ in green, and $\hat d$ in red.</figcaption>
 </figure>
 <div class="mt">
-<p><b>What the Tello already does by itself.</b> The Tello is not a bare quadrotor: it has its own flight controller, built in and closed to us. Its rate and attitude loops (gyroscope and IMU) keep it level, and a speed loop uses the downward camera (optical flow over the floor), the ToF sensor, and the IMU to hold a speed. With a zero command, it holds still and holds its height on its own.</p>
-<p>The SDK only lets us send <code>rc a b c d</code> at 20 Hz: a left/right, forward/back and up/down <b>speed</b> setpoint and a yaw rate. We never command tilt, attitude, or motors. Our code is the outer layer of a cascade: it knows where the drone is in the room (markers and EKF), where it should be (the trajectory), and turns the position error into the speed to ask for.</p>
-<p>This is why the identified model is so simple. $\tau \dot v = K u(t-L_u) + d - v$ does not describe motors or tilt: it describes the Tello <i>together with</i> its speed loop, seen from outside. $K$ is how much real speed one unit of command gives, $\tau$ how fast the speed gets there, $L_u$ the delay of the Wi-Fi and the inner loops. The drift $d$ exists because the Tello's own speed estimate depends on the floor's texture and the light, so it slides slowly even with a zero command. The model is identified one axis at a time, in the drone's frame: forward ($K$ 1.40) and sideways ($K$ 1.33).</p>
+<p><b>What the Tello does by itself.</b> Its built-in flight controller keeps it level and holds a speed with its downward camera, ToF sensor and IMU. The SDK only accepts <code>rc</code> speed setpoints at 20 Hz, so our code is the outer, position loop of a cascade. The identified model $\tau \dot v = K u(t-L_u) + d - v$ describes the Tello together with its speed loop; the drift $d$ comes from its own speed estimate, which depends on the floor and the light.</p>
 </div>
 <figure class="wide mt">
 <div class="plot"><img src="media/d_18_cascade.png" width="2200" height="668" alt="Cascade: our position loop sends speed setpoints to the Tello's own speed, attitude and rate loops" loading="lazy"></div>
@@ -618,7 +616,7 @@ ol.steps li{margin-bottom:6px;max-width:72ch}
 <div>
 <p><b>Horizontal: feedforward plus PID.</b> The command is computed from the trajectory before any error appears:</p>
 <div class="eq">$$u = K^{-1}\big(v_d + \tau a_d - \hat d\big)\big|_{t+L_u} + k_p e + k_i \!\int\! e + k_d (v_d - \hat v)$$</div>
-<p>The first term is the model inverted: the command that gives the speed $v_d$, plus $\tau a_d$ because the speed lags, minus the drift. It reads the trajectory $L_u$ ahead, because that is when the command will act. It is the same idea as computed torque: the model does most of the work (83 % of the command at a typical tick of a dash), and the PID ($k_p$ 0.8, $k_i$ 0.3, $k_d$ 0.5) corrects the rest. The command is then capped, rotated into the drone's frame by $R(-\hat\psi)$, and sent as <code>rc</code> at 20 Hz through the driver's safety filter.</p>
+<p>The first term is the model inverted, read $L_u$ ahead: it gives most of the command before any error appears. The PID ($k_p$ 0.8, $k_i$ 0.3, $k_d$ 0.5) corrects what the model misses.</p>
 <p><b>Height and heading.</b> The desired climb rate $v_{d,z} + 0.7\,e_z$ goes through the inverted vertical model, $u_z = \operatorname{sign}(v)(0.12 + |v|/0.5)$, so small corrections are not lost in the dead zone. The heading is a plain P.</p>
 <p><b>Trajectories.</b> Every move, including holding still, is a rest-to-rest quintic $s(r) = 10r^3 - 15r^4 + 6r^5$. Its duration is the shortest that keeps the command, $(v + \tau a)/K$, under 0.9, and it checks the room's free space before flying.</p>
 <p><b>Intercept.</b> Predict the balloon, plan a dash to it, find when the two are closest, and repeat 5 times to refine the meeting time $t_m$. The dash aims 10 cm past the balloon center, at its center height. The brake starts when the drone, projected 0.6 s ahead, reaches the center.</p>
@@ -636,77 +634,13 @@ ol.steps li{margin-bottom:6px;max-width:72ch}
 </div>
 </section>
 
-<section id="results" class="band wrap">
-<h2>Results</h2>
-<div class="two l">
-<div>
-<p>December 8 was the last flight day: 13 flights with the balloon, in three modes.</p>
-<ul class="plain">
-<li><b>Tether</b>: the drone waits at one hold point beside the balloon.</li>
-<li><b>Lane</b>: four waiting points on a line, facing the marker corner, with the balloon behind it: it backs into the balloon, so its camera never leaves the markers.</li>
-<li><b>Duo</b>: the lane cut to two points, P1 and P2, one strike from each in turn. This is the final mode.</li>
-</ul>
-<table>
-<thead><tr><th>Start</th><th>Mode</th><th class="n">Hits / strikes</th><th class="n">Flight</th></tr></thead>
-<tbody>
-<tr><td>16:21</td><td>tether</td><td class="n">1 / 1</td><td class="n">93 s</td></tr>
-<tr><td>16:42</td><td>tether</td><td class="n">4 / 4</td><td class="n">137 s</td></tr>
-<tr><td>17:12</td><td>lane</td><td class="n">1 / 1</td><td class="n">95 s</td></tr>
-<tr><td>17:52</td><td>lane</td><td class="n">7 / 8</td><td class="n">166 s</td></tr>
-<tr><td>18:10</td><td>lane</td><td class="n">2 / 2</td><td class="n">99 s</td></tr>
-<tr><td>18:24</td><td>lane</td><td class="n">5 / 5</td><td class="n">84 s</td></tr>
-<tr><td>18:31</td><td>lane</td><td class="n">1 / 1</td><td class="n">43 s</td></tr>
-<tr><td>18:36</td><td>lane</td><td class="n">5 / 5</td><td class="n">229 s</td></tr>
-<tr><td>18:47</td><td>lane</td><td class="n">6 / 6</td><td class="n">103 s</td></tr>
-<tr><td>19:24</td><td>duo</td><td class="n">5 / 5</td><td class="n">109 s</td></tr>
-<tr><td>19:27</td><td>duo</td><td class="n">8 / 9</td><td class="n">132 s</td></tr>
-<tr><td>19:32</td><td>duo</td><td class="n hit">21 / 21</td><td class="n">256 s</td></tr>
-<tr><td>22:39</td><td>duo</td><td class="n hit">19 / 19</td><td class="n">256 s</td></tr>
-</tbody></table>
-<p style="margin-top:10px;font-size:15.5px;color:var(--mute)">85 hits in 87 strikes over the day; 53 in 54 in duo mode. Five more attempts never left the pad: the driver refuses to take off when the drone's video drops below its normal 25–30 images/s (5–12 that day, with a warm drone).</p>
-</div>
-<figure>
-<div class="plot"><img src="media/d_10_flight_top_view.png" width="1226" height="1165" alt="Top view of the final demo flight: P1, P2, dashes, brakes, returns and the balloon" loading="lazy"></div>
-<figcaption>The final demo flight from above: the two waiting points, the dashes, the brakes, the way back, and the balloon.</figcaption>
-</figure>
-</div>
-<figure class="mt">
-<div class="plot"><img src="media/d_11_results.png" width="2066" height="745" alt="Height of the drone against the balloon center at each contact, and where the time of a strike goes" loading="lazy"></div>
-<figcaption> Final demo flight, 19 strikes. (a) The drone's height minus the balloon center at contact: +0.3 cm on average, with a spread of 4.0 cm. (b) Where the 11.2 s of a strike go. The largest cost, 3.3 s per strike, is re-centering after arriving more than 15 cm off the waiting point.</figcaption>
-</figure>
-<details>
-<summary>Earlier flights: the December 7 and December 4 hunts</summary>
-<p class="mt">Before tetherball, the drone hunted a balloon that people carried around the room: it held at one point and flew one straight dash to 25 cm beyond the balloon as soon as it had been steady for 0.3 s.</p>
-<div class="gallery g2">
-<figure><video src="media/hunt_dec7_1618.mp4" poster="media/hunt_dec7_1618.jpg" controls muted playsinline preload="none" aria-label="December 7 hunt"></video>
-<figcaption>Dec 7, 16:18, unedited (3 min 26 s): 13 dashes, 11 within 12 cm of the balloon center.</figcaption></figure>
-<figure><div class="plot"><img src="media/fig_hunt7_dashes.png" width="1641" height="718" alt="The fourteen dashes of December 7" loading="lazy"></div>
-<figcaption>Dec 7: the fourteen dashes; the red line is the balloon as the Logitech saw it.</figcaption></figure>
-<figure><video src="media/hunt_dec4_3hits.mp4" poster="media/hunt_dec4_3hits.jpg" controls muted playsinline preload="none" aria-label="December 4 hunt"></video>
-<figcaption>Dec 4, 20:41 (88 s): the first hunt with hits, three of four; then a pose jump on the way back and the zone guard landed the drone.</figcaption></figure>
-<figure><video src="media/first_flight_nov19.mp4" poster="media/first_flight_nov19.jpg" controls muted playsinline preload="none" aria-label="November 19 flight"></video>
-<figcaption>Nov 19: the first autonomous legs with the EKF and the safety chain.</figcaption></figure>
-</div>
-</details>
-</section>
 
-<section id="latency" class="band wrap">
-<div class="two l">
-<div>
-<h2>Latency: from a crash to no gap</h2>
-<p>On December 3 the drone's images arrived 5 to 10 s late. The EKF refused 257 of 538 poses, and the camera failsafe landed the drone after 53 s.</p>
-<p>Three fixes made the later flights possible. A video reader now drops any image older than 0.3 s. Every timer moved to a monotonic clock, because the WSL clock jumped 1–2 s every 30 s: the longest rc silence went from 1.75 s to 0.18 s. A keeper stops Windows from dropping the drone's Wi-Fi. Later, the Logitech moved to MJPEG, because its raw 720p stream starved the drone's USB Wi-Fi dongle.</p>
-</div>
-<figure>
-<div class="plot"><img src="media/fig_latency.png" width="1560" height="507" alt="Time since the last camera image and gaps between marker poses, December 3 and December 4" loading="lazy"></div>
-<figcaption>Dec 3: two video outages, the second one landing the drone, and a 12.3 s gap between poses. Dec 4: longest gap 0.28 s.</figcaption>
-</figure>
-</div>
-</section>
+
 
 <section id="simulation" class="band wrap">
-<h2>Simulation with the flight code</h2>
-<p>The simulations run the project's own modules on a simulated clock. The drone is the identified model (<code>FakeWorld</code>), the balloon is a pendulum (<code>FakeTether</code>), and the estimator, driver filter, planner, and tracker are the flight code. Only the ROS messaging is replaced. <code>tello.bat mock</code> runs the whole stack on the fake drone, with a virtual camera rendering the real marker map with the 0.20 s video delay.</p>
+<h2>Simulation: how we tuned the controller</h2>
+<p><b>Every change to the EKF and the controller was tried in simulation before it flew.</b> A battery gives about two flights, so testing a gain on the real drone costs a battery; in simulation it costs a minute. This is how the PID and the feedforward were tuned quickly.</p>
+<p>The simulations run the project's own flight code, estimator, driver filter, planner and tracker, on a simulated clock. The drone is the identified model (<code>FakeWorld</code>) and the balloon a pendulum (<code>FakeTether</code>); only the ROS messaging is replaced. <code>tello.bat mock</code> runs the whole stack on the fake drone, with a virtual camera rendering the real marker map with the 0.20 s video delay.</p>
 <div class="two mt">
 <figure>
 <div class="plot"><img src="media/fig_sim_hold.png" width="1580" height="1190" alt="Simulated position hold" loading="lazy"></div>
@@ -719,14 +653,51 @@ ol.steps li{margin-bottom:6px;max-width:72ch}
 </div>
 </section>
 
+<section id="latency" class="band wrap">
+<div class="two l">
+<div>
+<h2>Getting there: latency and the first flights</h2>
+<p>The hardest problems were not in the controller but in the link to the drone:</p>
+<ul class="plain">
+<li><b>Wi-Fi.</b> Windows dropped the drone's network, and the Logitech's raw 720p stream starved the Wi-Fi dongle. A keeper holds the link, and the Logitech moved to MJPEG.</li>
+<li><b>Video delay.</b> The DJI Tello Python library (<code>djitellopy</code>) decodes every image in order, so on a busy laptop they piled up and arrived 5 to 10 s late: on December 3 the drone landed itself after 53 s. Our reader drops any image older than 0.3 s.</li>
+<li><b>Heat.</b> A warm Tello sends its video at 5–12 images/s instead of 25–30. The driver refuses to take off on slow video.</li>
+</ul>
+</div>
+<figure>
+<div class="plot"><img src="media/fig_latency.png" width="1560" height="507" alt="Time since the last camera image and gaps between marker poses, December 3 and December 4" loading="lazy"></div>
+<figcaption>Dec 3: two video outages, the second one landing the drone, and a 12.3 s gap between poses. Dec 4: longest gap 0.28 s.</figcaption>
+</figure>
+</div>
+<p class="mt">From the first autonomous legs to the final mode:</p>
+<div class="gallery g2">
+<figure><video src="media/hunt_dec7_1618.mp4" poster="media/hunt_dec7_1618.jpg" controls muted playsinline preload="none" aria-label="December 7 hunt"></video>
+<figcaption>Dec 7, 16:18, unedited (3 min 26 s): 13 dashes, 11 within 12 cm of the balloon center.</figcaption></figure>
+<figure><div class="plot"><img src="media/fig_hunt7_dashes.png" width="1641" height="718" alt="The fourteen dashes of December 7" loading="lazy"></div>
+<figcaption>Dec 7: the fourteen dashes; the red line is the balloon as the Logitech saw it.</figcaption></figure>
+<figure><video src="media/hunt_dec4_3hits.mp4" poster="media/hunt_dec4_3hits.jpg" controls muted playsinline preload="none" aria-label="December 4 hunt"></video>
+<figcaption>Dec 4, 20:41 (88 s): the first hunt with hits, three of four; then a pose jump on the way back and the zone guard landed the drone.</figcaption></figure>
+<figure><video src="media/first_flight_nov19.mp4" poster="media/first_flight_nov19.jpg" controls muted playsinline preload="none" aria-label="November 19 flight"></video>
+<figcaption>Nov 19: the first autonomous legs with the EKF and the safety chain.</figcaption></figure>
+</div>
+</section>
+
+<section id="results" class="band wrap">
+<h2>Results</h2>
+<p>With the EKF and the controller tuned, the drone keeps playing on its own for as long as we let it. On the two final flights it hit the balloon 21 times in 21 strikes and 19 times in 19, about one hit every 11 s, without a miss; the final demo flight only ended because we pressed a key to land.</p>
+<p>It is also precise and fast. Each strike is a dash of about 1.1 m at up to 0.6 m/s that meets a swinging balloon at its center height (+0.3 cm on average, 4 cm spread), and the drone stays within 8 cm of its planned path (median). Over the last flight day: 85 hits in 87 strikes.</p>
+<figure class="mt">
+<div class="plot"><img src="media/d_19_results_clear.png" width="1888" height="865" alt="Hits against time on the two final flights: two steady staircases, no misses" loading="lazy" style="max-width:820px;margin:0 auto"></div>
+<figcaption>Hits against time on the two final flights of December 8: a steady staircase, no misses. The 19:32 flight ended when the zone guard stopped the drone near an obstacle; the final demo flight when we landed it.</figcaption>
+</figure>
+</section>
+
 <section id="limits" class="band wrap">
 <h2>Challenges and what is next</h2>
 <div class="two">
 <div>
 <h3>Challenges</h3>
 <ul class="plain">
-<li><b>Latency.</b> 0.35 s before a command acts, 0.20 s before a pose arrives, 0.6 s for a balloon detection. Every part of the code had to work in the past and predict into the future.</li>
-<li><b>Hardware.</b> A light drone, telemetry at 10 Hz, about two flights per battery, and the drone at 77 °C after 92 s. A warm drone sends its video at 5–12 images/s instead of 25–30.</li>
 <li><b>YOLO.</b> The standard model does not know balloons; color segmentation was more reliable for this one red balloon.</li>
 <li><b>Lighting.</b> Uneven light hurt both cameras: blur on the drone camera in a dim room, color shifts on the Logitech.</li>
 <li><b>Balloon dynamics.</b> A light balloon with a large surface is pushed by the propellers' wash before the drone touches it.</li>
