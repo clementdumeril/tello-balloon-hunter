@@ -213,16 +213,18 @@ ol.steps li{margin-bottom:6px;max-width:72ch}
 
 <section id="system" class="band wrap">
 <h2>System and transforms</h2>
-<p>One Windows laptop runs ROS 2 Jazzy in WSL2 and talks to the Tello over Wi-Fi. The Logitech detector runs on Windows and sends each balloon position to ROS over UDP.</p>
+<p>The main computer is a Windows laptop running ROS2 Jazzy using WSL2, which then communicates with the Tello drone over Wi-Fi. To run ROS2 on windows, a virtual environment was created, and the kernel was run by utilizing WSL2. The Logitech camera was connected to the windows computer by USB, and the balloon detection script sends the position of the balloon to ROS2 over the UDP networking protocol.</p>
 <div class="two r">
 <figure>
 <div class="plot"><img src="media/d_16_frames.png" width="2200" height="842" alt="Frames: map, markers, Logitech camera, Tello body, balloon, Tello camera, and how each transform is obtained" loading="lazy"></div>
-<figcaption>Every frame hangs from <code>map</code>. The markers and the Logitech are solved once; the drone is solved again at every image.</figcaption>
+<figcaption>The world coordinates (map) is the base from which the remaining camera transforms are connected.</figcaption>
 </figure>
-<div>
-<p><b>Static PnP, camera to world.</b> The Logitech's intrinsics come from a checkerboard (0.16 px). Its pose is one <code>solvePnP</code> on the 14 markers it sees, solved before each session.</p>
-<p><b>Dynamic PnP, drone to world.</b> In every Tello image, the corners of all the visible markers go into one joint PnP (SQPnP, then Levenberg–Marquardt refinement). It finds the pose $T$ that minimizes the reprojection error $\sum \lVert q_{ij} - \pi(T P_{ij}) \rVert^2$ between the corners seen, $q_{ij}$, and the known corners in the map, $P_{ij}$. That pose goes to the EKF.</p>
-<p><b>Depth, balloon to camera.</b> The balloon's distance comes from its apparent size (next section).</p>
+<div> 
+
+ <p><b>World Coordinates:</b>The AruCo markers on the wall are scanned with bundle adjustment algorithm to determine their 3D coordinates, using a marker on the ground as the origin point.</p>
+<p><b>Camera to world: Static PnP transform.</b> First, the Logitech's intrinsics are found using a checkerboard calibration. This information is then used to solve a new PnP using the markers that the camera is able to see in its view. This gives the final pose of the camera in reference to the world frame.</p>
+<p><b>Drone to world: Dynamics PnP transform.</b>A joint PnP is applied to all the markers that the drone is able to see in its camera, and finds the pose $T$ that minimises the reprojection error $\sum \lVert q_{ij} - \pi(T P_{ij}) \rVert^2$ between the corners seen, qij, and the known corners in the map, Pij. This pose is sent to the extended Kalman filter.</p>
+<p><b>Balloon to camera:</b> the balloon’s position in reference to the camera is found from its apparent size (explained in the next section). The static camera to world transform is used to then convert the balloon to camera transform into a balloon to world transform.</p>
 </div>
 </div>
 <figure class="plot wide mt">
