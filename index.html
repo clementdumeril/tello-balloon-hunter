@@ -163,8 +163,8 @@ ol.steps li{margin-bottom:6px;max-width:72ch}
 
 <section class="band wrap views" aria-label="Other views">
 <div class="gallery g2">
-<figure><video src="media/duo_dec8_2239_showcase.mp4" poster="media/duo_dec8_2239_showcase.jpg" controls muted playsinline preload="none" aria-label="December 8, 22:39 flight with all views"></video>
-<figcaption>The 22:39 flight of December 8, unedited (4 min 16 s, 19 hits in 19 strikes). Left, the fixed external camera with the balloon found by color; right, the plan in the 3D map, the drone's own camera and its height against the balloon's.</figcaption></figure>
+<figure><video src="media/duo_dec8_2239_showcase.mp4" poster="media/duo_dec8_2239_showcase.jpg" controls muted playsinline preload="none" aria-label="December 8, final demo flight with all views"></video>
+<figcaption>The final demo flight of December 8, unedited (4 min 16 s, 19 hits in 19 strikes). Left, the fixed external camera with the balloon found by color; right, the plan in the 3D map, the drone's own camera and its height against the balloon's.</figcaption></figure>
 <figure><video src="media/duo_dec8_1932_thinks.mp4" poster="media/duo_dec8_1932_thinks.jpg" controls muted playsinline preload="none" aria-label="December 8, 19:32 flight, what the drone thinks"></video>
 <figcaption>The 19:32 flight of December 8 (21 hits in 21 strikes), rebuilt from its recorded ROS topics: the EKF track, the predicted balloon and the phase of each strike.</figcaption></figure>
 </div>
@@ -180,11 +180,11 @@ ol.steps li{margin-bottom:6px;max-width:72ch}
 <h2>Overview</h2>
 <div class="two r">
 <div>
-<p>The original goal was to bat a balloon back and forth between a drone and a human, keeping it from touching the ground, much like the children’s game “Keepy Uppy”. The system should have identified an incoming balloon, plan a path underneath it, and push it up and toward a human user. However, the suction force of the drone’s propellers would keep the balloon stuck to the drone, and hitting it from underneath was not feasible. So, we kept the balloon identification and path planning, but changed our attack to hitting it from the side in a tetherball style rather than from below.</p>
-<p><b>Room.</b> 38 ArUco markers around the area, on four different walls. The drone mostly faced two walls because of orientation and layout of the room. A 28-cm balloon hung from the ceiling at an anchor point on a 1.74 m string. A Logitech C922 faces the marker corner of the two main walls and sees the balloon.</p>
+<p>The original goal was to bat a balloon back and forth between a drone and a human, keeping it from touching the ground, much like the children’s game “Keepy Uppy”. The system should have identified an incoming balloon, planned a path underneath it, and pushed it up and toward a human user. However, the suction force of the drone’s propellers would keep the balloon stuck to the drone, and hitting it from underneath was not feasible. So, we kept the balloon identification and path planning, but changed our attack to hitting it from the side in a tetherball style rather than from below.</p>
+<p><b>Room.</b> 38 ArUco markers around the area, on four different walls. The drone mostly faced two walls because of the room's orientation and layout. A 28-cm balloon hung from the ceiling at an anchor point on a 1.74 m string. A Logitech C922 faces the marker corner of the two main walls and sees the balloon.</p>
 <p><b>Sequence.</b></p>
 <ol class="steps">
-<li><b>Take off</b> and climb until the drone camera locks onto the markers. A homing marker was identified and the drone would align with it before moving.</li>
+<li><b>Take off</b> and climb until the drone camera locks onto the markers. The drone identifies a homing marker and aligns with it before moving.</li>
 <li><b>Move</b> to a known waiting point, P1 or P2, while the drone camera always faces the marker corner.</li>
 <li><b>Strike</b> the balloon using a confident estimate of the balloon's swing.</li>
 <li><b>Recover</b> by braking and flying to another point while the balloon swings away, stabilizing to attack again.</li>
@@ -205,18 +205,18 @@ ol.steps li{margin-bottom:6px;max-width:72ch}
 
 <section id="system">
 <h2>System and transforms</h2>
-<p>The main computer is a Windows laptop running ROS2 Jazzy using WSL2, which then communicates with the Tello drone over Wi-Fi. To run ROS2 on windows, a virtual environment was created, and the kernel was run by utilizing WSL2. The Logitech camera was connected to the windows computer by USB, and the balloon detection script sends the position of the balloon to ROS2 over the UDP networking protocol.</p>
+<p>The main computer is a Windows laptop running ROS2 Jazzy using WSL2, which then communicates with the Tello drone over Wi-Fi. To run ROS2 on Windows, a virtual environment was created, and the kernel was run by utilizing WSL2. The Logitech camera was connected to the Windows computer by USB, and the balloon detection script sends the position of the balloon to ROS2 over the UDP networking protocol.</p>
 <div>
 <figure>
 <div class="plot"><img src="media/d_16_frames.png" width="2200" height="842" alt="Frames: map, markers, Logitech camera, Tello body, balloon, Tello camera, and how each transform is obtained" loading="lazy"></div>
-<figcaption>The world coordinates (map) is the base from which the remaining camera transforms are connected.</figcaption>
+<figcaption>The world coordinates (map) are the base from which the remaining camera transforms are connected.</figcaption>
 </figure>
 <div> 
 
-<p><b>World Coordinates:</b> The AruCo markers on the wall are scanned with bundle adjustment algorithm to determine their 3D coordinates, using a marker on the ground as the origin point.</p>
-<p><b>Camera to world: Static PnP transform.</b> First, the Logitech's intrinsics are found using a checkerboard calibration. This information is then used to solve a new PnP using the markers that the camera is able to see in its view. This gives the final pose of the camera in reference to the world frame.</p>
-<p><b>Drone to world: Dynamics PnP transform.</b>A joint PnP is applied to all the markers that the drone is able to see in its camera, and finds the pose $T$ that minimises the reprojection error $\sum \lVert q_{ij} - \pi(T P_{ij}) \rVert^2$ between the corners seen, qij, and the known corners in the map, Pij. This pose is sent to the extended Kalman filter.</p>
-<p><b>Balloon to camera:</b> the balloon’s position in reference to the camera is found from its apparent size (explained in the next section). The static camera to world transform is used to then convert the balloon to camera transform into a balloon to world transform.</p>
+<p><b>World Coordinates:</b> The ArUco markers on the wall are scanned with a bundle adjustment algorithm to determine their 3D coordinates, using a marker on the ground as the origin point.</p>
+<p><b>Camera to world: Static PnP transform.</b> First, the Logitech's intrinsics are found using a checkerboard calibration. This information is then used to solve a new PnP using the markers the camera can see in its view. This gives the final pose of the camera in reference to the world frame.</p>
+<p><b>Drone to world: Dynamics PnP transform.</b>A joint PnP is applied to all the markers that the drone is able to see in its camera, and finds the pose $T$ that minimizes the reprojection error $\sum \lVert q_{ij} - \pi(T P_{ij}) \rVert^2$ between the corners seen, $q_{ij}$, and the known corners in the map, $P_{ij}$. This pose is sent to the extended Kalman filter.</p>
+<p><b>Balloon to camera:</b> the balloon’s position in reference to the camera is found from its apparent size (explained in the next section). The static camera-to-world transform is used to then convert the balloon-to-camera transform into a balloon-to-world transform.</p>
 </div>
 </div>
 <figure class="plot wide mt">
@@ -540,7 +540,7 @@ ol.steps li{margin-bottom:6px;max-width:72ch}
 <details>
 <summary>The balloon simulator</summary>
 <div class="two r mt">
-<p>Nix built a tethered-balloon model: a spherical pendulum with quadratic drag and impulse impacts (RK4, 1 ms), to study what a hit does. It gives the hunt the string's geometry and runs the simulated balloon; the in-flight prediction uses the swing fit above, whose period and damping are learned from the real balloon.</p>
+<p>A spherical pendulum with quadratic drag and impulse impacts (RK4, 1 ms), to study what a hit does. It gives the hunt the string's geometry and runs the simulated balloon; the in-flight prediction uses the swing fit above, whose period and damping are learned from the real balloon.</p>
 <img src="media/balloon_model.gif" width="800" height="700" alt="Animated 3D simulation of a balloon on a string hit three times by the drone" loading="lazy" style="background:#fff;border-radius:14px;padding:6px;max-height:380px;width:auto;margin:0 auto">
 </div>
 </details>
@@ -595,7 +595,7 @@ ol.steps li{margin-bottom:6px;max-width:72ch}
 <div role="tabpanel" id="pe2" aria-labelledby="te2" class="plot" hidden><img src="media/d_04_ekf_vs_aruco.png" width="2068" height="1107" alt="EKF position against the raw marker poses" loading="lazy"></div>
 <div role="tabpanel" id="pe3" aria-labelledby="te3" class="plot" hidden><img src="media/d_05_ekf_sigma.png" width="2061" height="657" alt="EKF uncertainty growing without poses and shrinking with them" loading="lazy"></div>
 <div role="tabpanel" id="pe4" aria-labelledby="te4" class="plot" hidden><img src="media/fig_ekf_blackout.png" width="1561" height="528" alt="EKF error and last-known-pose error without markers" loading="lazy"></div>
-<figcaption>(a) The full state over two strikes of the 22:39 flight, replayed through <code>core/ekf_core.py</code> with the flight's commands, poses and telemetry (it matches the position logged in flight to 0.9 cm median). During the hold, the filter learns a sideways drift, then lets it fade. (b) Filtered position versus raw marker poses. (c) $\sigma_{xy}$ grows when poses stop and shrinks when they return. (d) Marker poses hidden for 5 s every 12 s on two earlier flights: after 2 to 5 s blind, the EKF is 9–22 cm off, where the last known pose is 24–52 cm off.</figcaption>
+<figcaption>(a) The full state over two strikes of the final demo flight, replayed through <code>core/ekf_core.py</code> with the flight's commands, poses and telemetry (it matches the position logged in flight to 0.9 cm median). During the hold, the filter learns a sideways drift, then lets it fade. (b) Filtered position versus raw marker poses. (c) $\sigma_{xy}$ grows when poses stop and shrinks when they return. (d) Marker poses hidden for 5 s every 12 s on two earlier flights: after 2 to 5 s blind, the EKF is 9–22 cm off, where the last known pose is 24–52 cm off.</figcaption>
 </figure>
 </section>
 
@@ -629,8 +629,8 @@ ol.steps li{margin-bottom:6px;max-width:72ch}
 <figcaption>A 1.06 m dash simulated on the identified model. A PID alone has to fall behind to produce the command the dash needs: it lags by up to 50 cm. With the feedforward, the lag stays under 1 cm (the model is the plant here, so this is the best case).</figcaption>
 </figure>
 <figure class="mt">
-<div class="plot"><img src="media/d_08_real_dash_tracking.png" width="2066" height="777" alt="The real dashes of the 22:39 flight against their reference, and the tracking error" loading="lazy"></div>
-<figcaption>The real dashes of the 22:39 flight: median tracking error 7.9 cm, 90th percentile 16 cm. The tail includes the moments when the balloon physically stops the drone.</figcaption>
+<div class="plot"><img src="media/d_08_real_dash_tracking.png" width="2066" height="777" alt="The real dashes of the final demo flight against their reference, and the tracking error" loading="lazy"></div>
+<figcaption>The real dashes of the final demo flight: median tracking error 7.9 cm, 90th percentile 16 cm. The tail includes the moments when the balloon physically stops the drone.</figcaption>
 </figure>
 </div>
 </div>
@@ -666,13 +666,13 @@ ol.steps li{margin-bottom:6px;max-width:72ch}
 <p style="margin-top:10px;font-size:15.5px;color:var(--mute)">85 hits in 87 strikes over the day; 53 in 54 in duo mode. Five more attempts never left the pad: the driver refuses to take off when the drone's video drops below its normal 25–30 images/s (5–12 that day, with a warm drone).</p>
 </div>
 <figure>
-<div class="plot"><img src="media/d_10_flight_top_view.png" width="1226" height="1165" alt="Top view of the 22:39 flight: P1, P2, dashes, brakes, returns and the balloon" loading="lazy"></div>
-<figcaption>The 22:39 flight from above: the two waiting points, the dashes, the brakes, the way back and the balloon.</figcaption>
+<div class="plot"><img src="media/d_10_flight_top_view.png" width="1226" height="1165" alt="Top view of the final demo flight: P1, P2, dashes, brakes, returns and the balloon" loading="lazy"></div>
+<figcaption>The final demo flight from above: the two waiting points, the dashes, the brakes, the way back, and the balloon.</figcaption>
 </figure>
 </div>
 <figure class="mt">
 <div class="plot"><img src="media/d_11_results.png" width="2066" height="745" alt="Height of the drone against the balloon center at each contact, and where the time of a strike goes" loading="lazy"></div>
-<figcaption>22:39 flight, 19 strikes. (a) The drone's height minus the balloon center at contact: +0.3 cm on average, with a spread of 4.0 cm. (b) Where the 11.2 s of a strike go. The largest cost, 3.3 s per strike, is re-centering after arriving more than 15 cm off the waiting point.</figcaption>
+<figcaption> Final demo flight, 19 strikes. (a) The drone's height minus the balloon center at contact: +0.3 cm on average, with a spread of 4.0 cm. (b) Where the 11.2 s of a strike go. The largest cost, 3.3 s per strike, is re-centering after arriving more than 15 cm off the waiting point.</figcaption>
 </figure>
 <details>
 <summary>Earlier flights: the December 7 and December 4 hunts</summary>
