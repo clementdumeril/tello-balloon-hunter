@@ -221,7 +221,7 @@ ol.steps li{margin-bottom:6px;max-width:72ch}
 </figure>
 <div> 
 
- <p><b>World Coordinates:</b>The AruCo markers on the wall are scanned with bundle adjustment algorithm to determine their 3D coordinates, using a marker on the ground as the origin point.</p>
+<p><b>World Coordinates:</b>The AruCo markers on the wall are scanned with bundle adjustment algorithm to determine their 3D coordinates, using a marker on the ground as the origin point.</p>
 <p><b>Camera to world: Static PnP transform.</b> First, the Logitech's intrinsics are found using a checkerboard calibration. This information is then used to solve a new PnP using the markers that the camera is able to see in its view. This gives the final pose of the camera in reference to the world frame.</p>
 <p><b>Drone to world: Dynamics PnP transform.</b>A joint PnP is applied to all the markers that the drone is able to see in its camera, and finds the pose $T$ that minimises the reprojection error $\sum \lVert q_{ij} - \pi(T P_{ij}) \rVert^2$ between the corners seen, qij, and the known corners in the map, Pij. This pose is sent to the extended Kalman filter.</p>
 <p><b>Balloon to camera:</b> the balloon’s position in reference to the camera is found from its apparent size (explained in the next section). The static camera to world transform is used to then convert the balloon to camera transform into a balloon to world transform.</p>
