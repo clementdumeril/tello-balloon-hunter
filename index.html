@@ -184,14 +184,16 @@ ol.steps li{margin-bottom:6px;max-width:72ch}
 <h2>Overview</h2>
 <div class="two r">
 <div>
-<p>The original goal was to bat a free balloon back and forth and keep it off the ground: identify an incoming balloon, plan a path to it, and push it up toward a person. We kept the first two parts and changed the game to tetherball: the balloon hangs from the ceiling on a string, so it always comes back, and the drone can hit it again and again.</p>
-<p><b>Room.</b> 38 ArUco markers on two walls form the global map. The balloon (28 cm, air-filled) hangs from the ceiling on a 1.74 m string. A Logitech C922 faces the marker corner and sees the balloon.</p>
+<p>The original goal was to bat a balloon back and forth between a drone and a human, keeping it from touching the ground, much like the children’s game “Keepy Uppy”. The system should have identified an incoming balloon, plan a path underneath it, and push it up and toward a human user. However, the suction force of the drone’s propellers would keep the balloon stuck to the drone, and hitting it from underneath was not feasible. So, we kept the balloon identification and path planning, but changed our attack to hitting it from the side in a tetherball style rather than from below.</p>
+<p><b>Room.</b> 38 ArUco markers around the area, on four different walls. The drone mostly faced two walls because of orientation and layout of the room. A 28-cm balloon hung from the ceiling at an anchor point on a 1.74 m string. A Logitech C922 faces the marker corner of the two main walls and sees the balloon.</p>
 <p><b>Sequence.</b></p>
 <ol class="steps">
-<li><b>Take off</b> and climb until the drone camera locks onto the markers.</li>
-<li><b>Move</b> to a known waiting point, P1 or P2, facing the marker corner.</li>
-<li><b>Strike:</b> wait for a confident estimate of the balloon's swing, then dash to where it will be.</li>
-<li><b>Recover:</b> brake, fly to the other point while the balloon swings away, and repeat from step 3.</li>
+<li><b>Take off</b> and climb until the drone camera locks onto the markers. A homing marker was identified and the drone would align with it before moving.</li>
+<li><b>Move</b> to a known waiting point, P1 or P2, while the drone camera always faces the marker corner.</li>
+<li><b>Strike</b> the balloon using a confident estimate of the balloon's swing.</li>
+<li><b>Recover</b> by braking and flying to another point while the balloon swings away, stabilizing to attack again.</li>
+<li><b>Repeat</b> the strike and recover as desired.</li>
+ 
 </ol>
 </div>
 <figure>
