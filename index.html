@@ -214,9 +214,9 @@ ol.steps li{margin-bottom:6px;max-width:72ch}
 <div> 
 
 <p><b>World Coordinates:</b> The ArUco markers on the wall are scanned with a bundle adjustment algorithm to determine their 3D coordinates, using a marker on the ground as the origin point.</p>
-<p><b>Camera to world: Static PnP transform.</b> First, the Logitech's intrinsics are found using a checkerboard calibration. This information is then used to solve a new PnP using the markers the camera can see in its view. This gives the final pose of the camera in reference to the world frame.</p>
-<p><b>Drone to world: Dynamics PnP transform.</b>A joint PnP is applied to all the markers that the drone is able to see in its camera, and finds the pose $T$ that minimizes the reprojection error $\sum \lVert q_{ij} - \pi(T P_{ij}) \rVert^2$ between the corners seen, $q_{ij}$, and the known corners in the map, $P_{ij}$. This pose is sent to the extended Kalman filter.</p>
-<p><b>Balloon to camera:</b> the balloon’s position in reference to the camera is found from its apparent size (explained in the next section). The static camera-to-world transform is used to then convert the balloon-to-camera transform into a balloon-to-world transform.</p>
+<p><b>Camera to world - Static PnP transform:</b> First, the Logitech's intrinsics are found using a checkerboard calibration. This information is then used to solve a new PnP using the markers the camera can see in its view. This gives the final pose of the camera in reference to the world frame.</p>
+<p><b>Drone to world - Dynamics PnP transform:</b> A joint PnP is applied to all the markers that the drone is able to see in its camera, and finds the pose $T$ that minimizes the reprojection error $\sum \lVert q_{ij} - \pi(T P_{ij}) \rVert^2$ between the corners seen, $q_{ij}$, and the known corners in the map, $P_{ij}$. This pose is sent to the extended Kalman filter.</p>
+<p><b>Balloon to camera:</b> The balloon’s position in reference to the camera is found from its apparent size (explained in the next section). The static camera-to-world transform is used to then convert the balloon-to-camera transform into a balloon-to-world transform.</p>
 </div>
 </div>
 <figure class="plot wide mt">
@@ -576,8 +576,8 @@ ol.steps li{margin-bottom:6px;max-width:72ch}
 <p>The filter state is</p>
 <div class="eq">$$\mathbf s = [\,x,\ y,\ z,\ v_x,\ v_y,\ v_z,\ \psi,\ b,\ d_x,\ d_y\,]^\top$$</div>
 <p>with $\psi$ the heading, $b$ the offset between the IMU heading and the room's, and $(d_x, d_y)$ the drift.</p>
-<p><b>Predict</b> every 20 ms with the identified model and the command sent $L_u$ = 0.35 s earlier; the Jacobian $F$ moves the covariance, $P \leftarrow FPF^\top + Q$.</p>
-<p><b>Update</b> with each marker pose, ToF height and IMU yaw; a gate rejects implausible ones. A marker pose describes the drone 0.20 s ago, so the filter rewinds to that time, applies it, and replays the stored commands up to now.</p>
+<p><b>Step 1 - Predict: </b> Every 20 ms, the identified model advances the state using the command $L_u$ sent 20 ms earlier, rotated into the room by $\psi$. The Jacobian $F$, is taken at the current heading, and used to move the covariance using the formula $P \leftarrow FPF^\top + Q$.</p>
+<p><b>Step 2 - Update: </b> The drone pose from the dynamics transform, ToF height sensor, and IMU yaw measurements arrive from the sensors and provide the measured state values. A gate compares them with the predicted states and rejects the ones that seem too far to be plausible (usually due to a wrong marker). Since it takes 20 ms from when the drone camera saw the markers to the time that information reaches the main EKF script, the EKF goes back 20 ms, and re-predicts states to current time. These then get sent to the controller.</p>
 </div>
 <figure>
 <div class="plot"><img src="media/d_12_ekf_dataflow.png" width="2200" height="975" alt="EKF data flow: sensors, predict and update, the state vector and who uses each part" loading="lazy"></div>
