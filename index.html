@@ -530,15 +530,15 @@ ol.steps li{margin-bottom:6px;max-width:72ch}
 </figure>
 <div class="two mt">
 <div>
-<p><b>Detection.</b> To detect the balloon, a hue-saturation-value (HSV) mask isolates the red pixels in each image, and the largest resulting blob gives the balloon’s center $(u, v)$ and width $w$ in pixels. The center defines a ray from the camera, while the width determines the distance along that ray: $d = fD/w$, where $f$ is the focal length in pixels and $D$ = 0.28 m is the balloon’s diameter. The resulting point is then transformed into the map frame using the Logitech camera’s pose. These detections reach Robot Operating System 2 (ROS 2) at about 4.5 detections per second, with approximately 1 cm of noise and 0.6 s of latency. We initially tried a You Only Look Once (YOLO) object detector, but its standard model did not recognize balloons and was not reliable enough.</p>
-<p><b>Height from the string.</b> The balloon's height is not taken from the image. It follows from the string: at a horizontal distance $r$ from the anchor, $z = z_a - \sqrt{\ell^2 - r^2}$.</p>
+<p><b>Detection.</b> To detect the balloon, a hue-saturation-value (HSV) mask isolates the red pixels in each image, and the largest resulting blob gives the balloon’s center $(u, v)$ and width $w$ in pixels. The center defines a ray from the camera, while the width determines the distance along that ray: $d = fD/w$, where $f$ is the focal length in pixels and $D$ = 0.28 m is the balloon’s diameter. The resulting point is then transformed into the map frame using the Logitech camera’s pose. These detections reach Robot Operating System 2 (ROS 2) at about 4.5 detections per second, with approximately 1 cm of noise and 0.6 s of latency. We initially tried a You Only Look Once (YOLO) object detector, but its standard model did not recognize balloons reliably enough, and training an updated model would have taken too long.</p>
+<p><b>Height from the string.</b> The string's length and anchor point are determined from the known ceiling height and the balloon's position at rest: the balloon's height is then calculated using string length and the horizontal distance $r$ from the anchor, $z = z_a - \sqrt{\ell^2 - r^2}$.</p>
 <p><b>Swing model.</b> Each horizontal coordinate is a damped oscillation around the rest point $c$ below the anchor:</p>
 <div class="eq">$$x(t) = c + e^{-kt}\,(a\cos\omega t + b\sin\omega t)$$</div>
 <p>With $c$, $\omega$ and $k$ known, each detection $(t_i, x_i)$ is linear in $a$ and $b$. About 10 detections give a small least-squares problem, solved at each new detection. The period is learned in flight by trying periods from 2 to 6 s on the last 8 s of detections and keeping the best fit. It is about 4.1 s, not the 2.6 s of a 1.74 m pendulum: an air-filled balloon weighs little more than the air it displaces, so it behaves as if gravity were about 4.1 m/s².</p>
 </div>
 <figure>
 <div class="plot"><img src="media/d_09_balloon_swing_prediction.png" width="2068" height="1047" alt="Swing fit on recent detections and the prediction against what happened" loading="lazy"></div>
-<figcaption>22:39 flight: the fit on the recent detections, the prediction ahead and what the balloon really did. Refitted offline over the whole flight, 2.2 s ahead, the median prediction error is 3.5 cm (825 predictions).</figcaption>
+<figcaption>Fit of recent detections, the prediction ahead and what the balloon really did. Refitted offline over the whole flight, 2.2 s ahead, the median prediction error is 3.5 cm (825 predictions).</figcaption>
 </figure>
 </div>
 <details>
