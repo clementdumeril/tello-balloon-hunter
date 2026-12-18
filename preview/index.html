@@ -835,13 +835,13 @@ ul.crit ul{list-style:circle;padding-left:22px;margin:4px 0 0;color:var(--mute)}
 <figcaption>Dec 3: two video outages, the second one landing the drone, and a 12.3 s gap between poses. Dec 4: longest gap 0.28 s.</figcaption>
 </figure>
 </div>
-<p class="mt">From the first autonomous legs to the final mode:</p>
+
 
 </div>
 <div id="challenges" class="subsec">
 <h3 class="st">Other challenges</h3>
 <ul class="plain">
-<li><b>YOLO.</b> The standard model is not trained on balloons, but it is trained on "sports balls." We hoped a red balloon would look similar enough for YOLO to detect without much retraining, but that didn't work well enough for our system. Instead, color segmentation was significantly faster and more reliable for our one red balloon once we got the lighting consistent.</li>
+<li><b>YOLO.</b> The standard model is not trained on balloons, but it <i>is</i> trained on "sports balls." We hoped a red balloon would look similar enough for YOLO to detect without much retraining, but that didn't work well enough for our system. Instead, color segmentation was significantly faster and more reliable for our one red balloon once we got the lighting consistent.</li>
 <li><b>Lighting.</b> Uneven light significantly lowered the performance of both cameras in different ways. In a dim room with poor lighting, drone images often appeared blurry, and Logitech images relayed inconsistent HSV values for the balloon.</li>
 <li><b>Balloon dynamics.</b> Our balloon was very light compared to its large surface area, so it was easily affected by the propellers' wash. This meant the drone could get stuck to the balloon if it approached from below, or repel the balloon if it approached from above. </li>
 </ul>
@@ -855,7 +855,7 @@ ul.crit ul{list-style:circle;padding-left:22px;margin:4px 0 0;color:var(--mute)}
 </ul>
 <p>With more time:</p>
 <ul class="plain">
-<li><b>MPC.</b> Predict the balloon with its full 3D dynamics and plan the interception as one optimisation.</li>
+<li><b>MPC.</b> Predict the balloon with its full 3D dynamics and plan the interception as one optimization.</li>
 <li><b>Angled approach.</b> Choose the angle of attack to limit the impact and send the balloon where we want.</li>
 <li><b>Human interaction.</b> Shorter pose estimation and decisions, to answer a person hitting the balloon back.</li>
 <li><b>Faster cycle.</b> The slow re-centering after a strike costs 3.3 s of the 11.2 s; arriving closer to the waiting point would cut it.</li>
